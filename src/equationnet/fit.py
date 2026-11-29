@@ -63,6 +63,7 @@ class Candidate:
     namespace: dict | None = field(default=None, repr=False)
     state: object = field(default=None, repr=False)
     yours: bool = False                # a model passed in by the user (YourModel)
+    variables: tuple = ()              # the data's variable columns, in order
 
     @property
     def ok(self) -> bool:
@@ -80,7 +81,38 @@ class Candidate:
         return self.state.get("note") if isinstance(self.state, dict) else None
 
     def predict(self, X) -> np.ndarray:
-        return self.namespace["predict"](self.state, np.asarray(X, float))
+        """Predictions at X: one row per point, one column per variable (in the data's
+        column order). With one variable, a single number or a flat list also works,
+        e.g. predict([12, 14]) or predict(12.0). Named input (a DataFrame, a dict of
+        columns, or a pandas Series for one point) is matched by name, not position."""
+        d = len(self.variables)
+        named = hasattr(X, "columns") or isinstance(X, dict) or (
+            hasattr(X, "index") and hasattr(X, "to_dict") and not hasattr(X, "columns"))
+        if named and d:
+            keys = list(X.columns) if hasattr(X, "columns") else list(X.keys() if isinstance(X, dict) else X.index)
+            missing = [v for v in self.variables if v not in keys]
+            if missing:
+                raise ValueError(f"predict input has no column {', '.join(missing)} "
+                                 f"(it needs {', '.join(self.variables)})")
+            if hasattr(X, "columns") or isinstance(X, dict):
+                X = np.column_stack([np.atleast_1d(np.asarray(X[v], float)) for v in self.variables])
+            else:                                   # a Series: one point
+                X = np.asarray([[float(X[v]) for v in self.variables]])
+        a = np.asarray(X, float)
+        if a.ndim > 2:
+            raise ValueError(f"predict needs a 2-D input (one row per point); got {a.ndim} dimensions")
+        if a.ndim < 2:
+            if d == 1:
+                a = a.reshape(-1, 1)
+            elif d and a.ndim == 1 and a.size == d:
+                a = a.reshape(1, -1)
+            else:
+                raise ValueError(f"predict needs one row per point with {d} columns "
+                                 f"({', '.join(self.variables)}), e.g. [[1.0, 0.5], [2.0, 0.5]]")
+        elif d and a.shape[1] != d:
+            raise ValueError(f"predict needs {d} column(s) ({', '.join(self.variables)}); "
+                             f"got {a.shape[1]}")
+        return self.namespace["predict"](self.state, a)
 
     def learned_function(self, name: str, z) -> np.ndarray:
         if "learned_function" not in (self.namespace or {}):
@@ -389,10 +421,32 @@ class Result:
         lines += [f"models disagree: {n}" for n in self.disagreement_notes()]
         return "\n".join(lines)
 
+    def __repr__(self) -> str:
+        return self.table()
+
+    def _repr_html_(self) -> str:
+        import html
+        return "<pre>" + html.escape(self.table()) + "</pre>"
+
     def save_scripts(self, folder) -> list[Path]:
         folder = Path(folder)
         folder.mkdir(parents=True, exist_ok=True)
         return [c.save(folder / f"{c.name}.py") for c in self.candidates.values() if c.script]
+
+
+def example_data(name: str = "spring") -> Path:
+    """Path of an example data file shipped with equationnet.
+
+    "spring": 40 noisy points of a damped spring, u_tt + c*u_t + k*u = 0 with c = 0.3,
+    k = 4 and noise standard deviation 0.05 (columns t, u).
+
+        result = en.fit("u_tt + c*u_t + k*u = 0", en.example_data("spring"))
+    """
+    from importlib import resources
+    files = {"spring": "spring.csv"}
+    if name not in files:
+        raise ValueError(f"no example {name!r}; examples: {', '.join(files)}")
+    return Path(str(resources.files("equationnet").joinpath("data", files[name])))
 
 
 MIN_POINTS = 5     # fewest data points a fit is attempted on
@@ -851,6 +905,17 @@ def fit(equation: str, data, target: str = "u", known: dict | None = None,
                          "otherwise remove them from the data")
     if len(y) - max(1, int(round(holdout * len(y)))) < 3:
         raise ValueError(f"holdout={holdout} leaves fewer than 3 of the {len(y)} points to train on")
+    notes = []
+    differentiated = set().union(*eq.derivs.values()) if eq.derivs else set()
+    plain = [c for c in indep if c not in differentiated]
+    if eq.derivs and plain:
+        cols = ", ".join(plain)
+        notes.append(f"{target} is treated as a function of {', '.join(indep)}, but the equation has "
+                     f"no derivative in {cols}. If {cols} "
+                     f"{'is another measured quantity' if len(plain) == 1 else 'are other measured quantities'} "
+                     "(a second equation of a system, or a driving input such as "
+                     "room temperature), equationnet does not support that yet, and the models "
+                     f"below fit {target} as a surface over {', '.join(indep)}.")
     names.sort(key=lambda m: RUN_ORDER.index(m) if m in RUN_ORDER else len(RUN_ORDER))
     k = _n_folds(cv, split, len(y))
     if k == 1:
@@ -859,7 +924,6 @@ def fit(equation: str, data, target: str = "u", known: dict | None = None,
     else:
         folds = _folds(X, y, indep, split, holdout, seed, k, time=eq.time)
         final = np.ones(len(y), bool)            # returned models: all the data
-    notes = []
     if predict_at is None:
         where = X
     else:
@@ -870,10 +934,6 @@ def fit(equation: str, data, target: str = "u", known: dict | None = None,
         where = np.vstack([X, pts])
     domain = (where.min(0), where.max(0))
     config = config or {}
-    unknown = [m for m in config if m not in MODELS]
-    if unknown:
-        raise ValueError(f"config names unknown model(s) {', '.join(map(repr, unknown))}; "
-                         f"models: {', '.join(MODELS)}")
     for m, cfg in config.items():        # check settings even for models not run this time
         if m not in names:
             try:
@@ -883,7 +943,7 @@ def fit(equation: str, data, target: str = "u", known: dict | None = None,
     out: dict[str, Candidate] = {}
     for name in names:
         spec = MODELS[name]
-        cand = Candidate(name, spec.title, spec.uses_equation)
+        cand = Candidate(name, spec.title, spec.uses_equation, variables=tuple(indep))
         out[name] = cand
         try:
             cand.script = render(eq, name, config.get(name))
@@ -933,7 +993,7 @@ def fit(equation: str, data, target: str = "u", known: dict | None = None,
             print(f"  {spec.title:<34} {msg}  ({cand.seconds:.1f}s)")
     for name, ym, trains in yours:
         title = f"{name} (yours{', uses equation' if ym.uses_equation else ''})"
-        cand = Candidate(name, title, ym.uses_equation, yours=True,
+        cand = Candidate(name, title, ym.uses_equation, yours=True, variables=tuple(indep),
                          script=_stub(name, ym, trains, indep, target))
         out[name] = cand
         t0 = time.perf_counter()

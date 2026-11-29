@@ -28,8 +28,10 @@ From Python:
 ```python
 import equationnet as en
 
-result = en.fit("u_tt + c*u_t + k*u = 0", "spring.csv")   # examples/spring.csv: columns t, u
-print(result.table())
+data = en.example_data("spring")     # the shipped example CSV (columns t, u); or your own file
+result = en.fit("u_tt + c*u_t + k*u = 0", data)
+print(result.table())                # in a notebook, just `result`
+result.best.predict([12, 14])        # predictions at t = 12 and 14
 result.best.save("best_model.py")    # a standalone script: numpy + scipy/torch only
 ```
 
@@ -53,7 +55,7 @@ best: Equation fit (classical). Held-out error is the RMS error on data the mode
 +-: one standard error, if the equation is exactly right (a wrong or approximate equation can be off by more).
 ```
 
-(`examples/spring.csv`: 40 noisy points of a damped spring, true c = 0.3, k = 4,
+(The example, also `examples/spring.csv` in the repository: 40 noisy points of a damped spring, true c = 0.3, k = 4,
 noise standard deviation 0.05. Recorded in `bench/stages/stage_d_results.json`;
 `fit` also prints one progress line per model first. Times vary from run to run.)
 
@@ -158,7 +160,7 @@ that `copy.deepcopy` can copy works (tested with scikit-learn estimators and pla
 classes), and so does a plain function `predict(X)` that needs no training:
 
 ```python
-result = en.fit("u_tt + c*u_t + k*u = 0", "spring.csv",
+result = en.fit("u_tt + c*u_t + k*u = 0", en.example_data("spring"),
                 models=["all", my_model, en.custom(other_model, name="gp")])
 ```
 
@@ -259,7 +261,13 @@ NaN) gets a `failed:` line in the table, and the other models still run.
 No data yet? `en.generate("u_t = D*u_xx", "pinn")` returns the training script
 for one model.
 
-Command line (`future_times.csv`: a CSV with the variable columns, here `t`):
+Command line. `spring.csv` is the example; this prints its path:
+
+```
+python -c "import equationnet as en; print(en.example_data())"
+```
+
+`future_times.csv` is a CSV with the variable columns, here `t`:
 
 ```
 equationnet fit "u_tt + c*u_t + k*u = 0" spring.csv --split forecast --out scripts/
@@ -279,6 +287,10 @@ its numbers can differ slightly from the table's.
 ## Limits in this version
 
 - It needs data. Pure forward solves with no measurements are not scored yet.
+- One equation for one measured quantity. Systems of equations (predator-prey, SIR) and
+  measured driving inputs (a room temperature that varies) are not supported yet. A data
+  column that the equation uses but never differentiates is read as a second variable,
+  and the table says so.
 - Standard errors (`+-` in the table) come from the classical fit only, or from a
   model of your own that reports them. The classical fit's assume the equation is
   exactly right, and an approximate equation can be off by more.
@@ -455,7 +467,11 @@ can see.
 
 ## Status
 
-1.1.1 (1.1.0 plus citation files for Zenodo). New in 1.1.0: the tie rule caps the noise level for built-in models
+1.1.2: usability fixes, no change to any result: `en.example_data()`, `predict` takes a
+flat list or a number when there is one variable and matches named input (a DataFrame
+or dict) by column name, a result displays as its table, a
+note when a data column is never differentiated, `equationnet --version`. 1.1.1 added
+the citation files. New in 1.1.0: the tie rule caps the noise level for built-in models
 whichever model is lowest. Data-only models that all fit badly no longer make
 models many times worse than the lowest tie with it, except on few held-out points
 (up to about 4 times on 5, 4.8 times on 4 and 12 times on 2; see "Ties"). In `TESTPLAN.md` stage A run 6 the cap

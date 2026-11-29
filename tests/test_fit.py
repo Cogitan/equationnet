@@ -326,3 +326,65 @@ def test_fit_leaves_the_callers_torch_settings_alone():
     en.fit("u_tt + c*u_t + k*u = 0", {"t": t, "u": u}, models=["pinn", "nn", "poly_physics"],
            config=FAST, verbose=False)
     assert (torch.get_default_dtype(), torch.get_num_threads()) == before
+
+
+def test_example_data_ships_and_fits():
+    p = en.example_data("spring")
+    assert p.exists() and p.name == "spring.csv"
+    with pytest.raises(ValueError, match="no example"):
+        en.example_data("nope")
+
+
+def test_predict_accepts_flat_input_with_one_variable():
+    t, u = oscillator()
+    r = en.fit("u_tt + c*u_t + k*u = 0", {"t": t, "u": u}, models=["poly"], verbose=False)
+    a = r.best.predict([[1.0], [2.0]])
+    assert np.allclose(r.best.predict([1.0, 2.0]), a)
+    assert r.best.predict(1.0).shape == (1,)
+    with pytest.raises(ValueError, match="1 column"):
+        r.best.predict([[1.0, 2.0]])
+
+
+def test_predict_two_variables_needs_rows():
+    r = en.fit("u_t = D*u_xx", heat(), models=["poly"], verbose=False)
+    assert r.best.predict([0.5, 0.1]).shape == (1,)
+    with pytest.raises(ValueError, match="one row per point with 2 columns"):
+        r.best.predict([0.1, 0.2, 0.3])
+
+
+def test_repr_is_the_table():
+    t, u = oscillator()
+    r = en.fit("u_tt + c*u_t + k*u = 0", {"t": t, "u": u}, models=["poly"], verbose=False)
+    assert repr(r) == r.table()
+    assert r._repr_html_().startswith("<pre>")
+
+
+def test_undifferentiated_column_is_named_in_a_note():
+    t = np.linspace(0, 10, 40)
+    v = 1 + 0.5 * np.sin(t)
+    u = np.exp(-0.1 * t) + 0.01 * v
+    r = en.fit("u_t = a*u - b*u*v", {"t": t, "v": v, "u": u}, models=["poly"], verbose=False)
+    assert any("no derivative in v" in n for n in r.notes)
+    assert "does not support that yet" in r.table()
+    pde = en.fit("u_t = D*u_xx", heat(), models=["poly"], verbose=False)
+    assert not any("no derivative in" in n for n in pde.notes)
+
+
+def test_cli_version(capsys):
+    with pytest.raises(SystemExit) as e:
+        main(["--version"])
+    assert e.value.code == 0
+    assert capsys.readouterr().out.strip() == f"equationnet {en.__version__}"
+
+
+def test_predict_matches_named_columns_by_name():
+    pd = pytest.importorskip("pandas")
+    r = en.fit("u_t = D*u_xx", heat(), models=["poly"], verbose=False)   # variables x, t
+    want = r.best.predict([[0.5, 0.1]])
+    assert np.allclose(r.best.predict(pd.DataFrame({"t": [0.1], "x": [0.5]})), want)
+    assert np.allclose(r.best.predict({"t": [0.1], "x": [0.5]}), want)
+    assert np.allclose(r.best.predict(pd.Series({"t": 0.1, "x": 0.5})), want)
+    with pytest.raises(ValueError, match="no column x"):
+        r.best.predict({"t": [0.1]})
+    with pytest.raises(ValueError, match="2-D"):
+        r.best.predict(np.zeros((1, 2, 1)))

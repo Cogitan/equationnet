@@ -13,7 +13,7 @@ import argparse
 import sys
 
 from .fit import fit, generate
-from .models import MODELS, NotApplicable
+from .models import MODELS, VERSION, NotApplicable
 from .parse import EquationError
 
 
@@ -48,6 +48,7 @@ def main(argv: list[str] | None = None) -> int:
         prog="equationnet",
         description="Is your equation better than no equation? Type equationnet with no arguments "
                     "for a guided session, or use the commands below.")
+    p.add_argument("--version", action="version", version=f"equationnet {VERSION}")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("start", help="a guided session: questions instead of options (same as no arguments)")
 
@@ -64,8 +65,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="1 = one held-out split (default); k = k-fold cross-validation; 'auto' = only under 50 points")
     f.add_argument("--predict-at", help="CSV of locations you want predictions at (e.g. future times)")
     f.add_argument("--pick", choices=["simplest", "lowest"], default="simplest",
-                   help="simplest (default): among models tied within the noise, the one with the "
-                        "one the equation constrains most; lowest: the lowest held-out error")
+                   help="simplest (default): among models tied within the noise, the one the "
+                        "equation constrains most; lowest: the lowest held-out error")
     f.add_argument("--out", help="folder to write every model's script into")
 
     s = sub.add_parser("script", help="print the training script for one model (no data needed)")

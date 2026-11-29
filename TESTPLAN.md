@@ -1743,3 +1743,19 @@ advection-diffusion fit is left as a known defect, stated in the README.
   text (Q1 to Q9). Q1 to Q7 were fixed in the text above and in the README. Q8 said the
   two environments had the same library versions; they do not (versions above). Q9 (long
   sentences, semicolons) is left with P13.
+
+## 1.1.2 (2026-11-26): usability fixes, no result change
+
+From an independent usability review: the README's Python quick start failed after
+`pip install` (the example CSV ships in the package but nothing pointed to it), and
+`predict([12, 14])` raised a numpy error. Added `en.example_data()`, flat or scalar input to
+`predict` for one variable (with a clear error otherwise), named input to `predict` (a
+DataFrame, dict or Series) matched by column name (it used to be read by position, so
+columns in another order gave a silently wrong prediction: the only fix here that
+changes an output, and only for that input), the table as a result's repr and
+notebook display, a note when a data column appears in the equation but is never
+differentiated (a system of equations or a driving input, which are not supported, used to
+be read silently as a second variable), `--version`, a CLI help typo, and a duplicated
+config check removed. None of these changes a score, tie, pick or constant; the existing
+suite plus six new tests must pass, and the README quick start must run as written from
+the installed wheel.
