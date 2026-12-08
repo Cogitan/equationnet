@@ -85,7 +85,7 @@ equation and some data, which simple model should you use?
 
 A PINN is not always the answer. On several forward problems, PINNs did not
 outperform the finite element method in solution time or accuracy in Grossmann et
-al. (IMA J. Appl. Math. 89, 143 (2024), doi:10.1093/imamat/hxae011). The finite element method plus an optimizer beat them on
+al. (IMA J. Appl. Math. 89, 143 (2024), doi:10.1093/imamat/hxae011). The finite element method plus an optimizer mostly beat them on
 noisy inverse problems in Jekic et al. (2025 preprint, arXiv:2509.20191). So by
 default equationnet trains the classical fit and data-only baselines next to the
 equation-based networks, and lets held-out data rank them.
