@@ -388,3 +388,58 @@ def test_predict_matches_named_columns_by_name():
         r.best.predict({"t": [0.1]})
     with pytest.raises(ValueError, match="2-D"):
         r.best.predict(np.zeros((1, 2, 1)))
+
+
+def _note_cands(eq_scale, n=30, lowest="nn"):
+    """Classical fit with errors eq_scale times a data-only model's, on n held-out points."""
+    from equationnet.fit import Candidate
+    noise = 0.05 * np.random.default_rng(4).standard_normal(n)
+
+    def cand(name, errors, uses):
+        c = Candidate(name, name, uses, train_rmse=0.05)
+        c.fold_errors = [errors]
+        c.holdout_rmse = float(np.sqrt(np.mean(errors ** 2)))
+        return c
+    return {lowest: cand(lowest, noise, False),
+            "equation_fit": cand("equation_fit", eq_scale * noise[::-1], True)}
+
+
+def test_incomplete_equation_warning_needs_a_clear_margin():
+    from equationnet.fit import Result
+    from equationnet.parse import parse_equation
+    eq = parse_equation("u_t = -k*u", target="u", indep=["t"])
+    r = Result(eq, "random", 120, 30, _note_cands(3.0))
+    assert len(r.equation_notes()) == 1 and "leaves something out" in r.equation_notes()[0]
+    assert "equation may be incomplete:" in r.table()
+    # beyond the tie rule but under 1.5x: silent (an exactly right equation does this)
+    r = Result(eq, "random", 120, 30, _note_cands(1.3))
+    assert "equation_fit" not in {c.name for c in r.tied} and r.equation_notes() == []
+    # tied, lowest, too few points, or no classical fit: silent
+    assert Result(eq, "random", 120, 30, _note_cands(1.0)).equation_notes() == []
+    assert Result(eq, "random", 120, 30, _note_cands(0.5)).equation_notes() == []
+    assert Result(eq, "random", 8, 2, _note_cands(5.0, n=2)).equation_notes() == []
+    cs = _note_cands(3.0)
+    cs["equation_fit"].status = "failed: test"
+    assert Result(eq, "random", 120, 30, cs).equation_notes() == []
+    # with an unknown function the cubic shape is named as a possible cause
+    eqf = parse_equation("u_t = f(u)", target="u", indep=["t"])
+    note = Result(eqf, "random", 120, 30, _note_cands(3.0)).equation_notes()[0]
+    assert "f to be a cubic" in note
+
+
+def _mm(n=150, noise=0.01, seed=0):
+    t = np.linspace(0, 5, n)
+    sol = solve_ivp(lambda tt, s: [-2.0 * s[0] / (0.5 + s[0])], (0, 5), [5.0], t_eval=t,
+                    rtol=1e-10, atol=1e-12)
+    u = sol.y[0]
+    return t, u + noise * (u.max() - u.min()) * np.random.default_rng(seed).standard_normal(n)
+
+
+def test_incomplete_equation_is_flagged_and_the_complete_one_is_not():
+    """Michaelis-Menten elimination typed as first-order decay (bench/incomplete, case T6)."""
+    t, u = _mm()
+    models = ["equation_fit", "poly", "spline"]
+    wrong = en.fit("u_t = -k*u", {"t": t, "u": u}, models=models, verbose=False)
+    assert wrong.equation_notes() and "equation may be incomplete" in wrong.table()
+    right = en.fit("u_t = -V*u/(K + u)", {"t": t, "u": u}, models=models, verbose=False)
+    assert right.equation_notes() == []

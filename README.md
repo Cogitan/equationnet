@@ -76,6 +76,31 @@ When the equation models that score the same, together with the classical fit,
 give values more than 10% and more than two standard errors apart for a constant
 the classical fit does pin down, a separate "models disagree" line says so.
 
+When the equation itself looks incomplete, a line says that too. The classical fit
+follows the equation exactly. If another model beats it on the held-out points by more
+than the noise and by at least 1.5x in held-out error, that is a sign that the equation
+leaves something out, or that the classical fit missed its best constants. One example is
+Michaelis-Menten elimination, `u_t = -V*u/(K + u)`, typed as `u_t = -k*u`. The data are
+150 points with 1% noise, and the models are `["equation_fit", "poly", "spline"]` (the
+test `test_incomplete_equation_is_flagged_and_the_complete_one_is_not`):
+
+```
+equation may be incomplete: the classical fit, which follows the equation exactly, has held-out error 0.3391; Polynomial (data only) has 0.05506, lower by more than the noise. ...
+```
+
+It was validated on simulated one-variable ODEs with the default models. The 1.5x margin
+was set on the benchmark records and checked on a development run of these same cases.
+The validation reran them on new noise (seeds never used before), with the bar committed
+before the run:
+- With six right equations, it warned in 0 of 72 fits.
+- With five wrong ones (a missing term or the wrong shape), it warned in 19 of 30 fits at
+  150 points with 1% noise, and in 6 of 30 fits at 50 points with 5% noise.
+
+No line does not mean the equation is complete. With little or noisy data, a missing
+term hides in the noise. Linear drag typed for quadratic drag was caught in only 1 of 6
+fits at 150 points; in the others the classical fit lost by less than 1.5x or was tied
+(TESTPLAN.md, "1.2.0").
+
 ## Why it exists
 
 A physics-informed neural network (PINN) writes a known equation into a network's
@@ -301,6 +326,12 @@ its numbers can differ slightly from the table's.
   either move (within the 95% chi-squared limit for one number), the constant is
   flagged too, however small its standard error. Read those lines before trusting
   a constant.
+- The "equation may be incomplete" line compares the classical fit with the lowest
+  model. It is silent when it cannot tell: fewer than 3 held-out points, a gap under
+  1.5x, a tie, or a classical fit that failed, does not apply, or was left out of
+  `models`. Its silence is no
+  proof the equation is complete. It was tested on simulated one-variable ODEs with
+  the default models and one held-out split.
 - The classical solver handles one variable, or one space variable plus time in
   the form `u_t = F(u, u_x, u_xx)` with fixed-value edges.
 - Classical ODE (ordinary differential equation) fit: a start read off the data
@@ -467,6 +498,9 @@ can see.
 
 ## Status
 
+1.2.0: an "equation may be incomplete" line when the classical fit is beaten on
+held-out points by more than the noise and by at least 1.5x (see above), and
+`Result.equation_notes()`. No score, tie, pick or constant changes.
 1.1.2: usability fixes, no change to any result: `en.example_data()`, `predict` takes a
 flat list or a number when there is one variable and matches named input (a DataFrame
 or dict) by column name, a result displays as its table, a

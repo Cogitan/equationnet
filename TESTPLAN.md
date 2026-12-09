@@ -1759,3 +1759,80 @@ be read silently as a second variable), `--version`, a CLI help typo, and a dupl
 config check removed. None of these changes a score, tie, pick or constant; the existing
 suite plus six new tests must pass, and the README quick start must run as written from
 the installed wheel.
+
+## 1.2.0 (2026-12-08): the "equation may be incomplete" warning
+
+**Why.** In a head-to-head against PyCC.id and PySINDy (run outside this repository), an
+equation typed with a term missing often scored worse on held-out points than a data-only
+model, and equationnet showed this only as a ranking. `Result.equation_notes()` (shown in
+the table as `equation may be incomplete: ...`) says it in words. No score, tie, pick or
+constant changes.
+
+**Rule.** Warn when the classical fit finished, is not the lowest, and is not tied with
+the lowest (existing tie rule). Its held-out error, as the table shows it, must also be at
+least 1.5x the lowest, with at least 3 held-out points scored. With an unknown function
+the note names the classical fit's cubic as a possible cause.
+
+**Tuning (not validation).** `python bench/incomplete/replay.py` replays
+bench/results_run8_s*.jsonl and bench/real/results_{a,b}.jsonl, with the tie sets as
+recorded by the version that ran them. The margin was then looked at against the
+development run below, on the same cases as the validation. With an exactly right equation the tie rule alone
+left the classical fit out in 2 of 12 synthetic runs (oscillator random seed 0, 1.10x;
+heat random seed 1, 1.20x). Known-wrong runs it left out: missing_term (cubic f against
+3 tanh(2u)) 2.2x and 2.9x. In the other 4 missing_term runs the classical fit was
+lowest in 3 and tied in 1. calf dye, one
+exponential against a two-compartment truth, 11.9x and 12.6x; calf dye with f(u) 1.65x
+and 5.8x. Runs with 2 held-out points are excluded by the 3-point minimum: coffee 2.2x
+(a right equation with A not pinned down) and theophylline 2.7x and 2.8x. The
+overdamped pendulum (random split, 5 points, 1.14x; nothing known independently) is
+under the margin.
+
+**Development run (not validation).** bench/incomplete/note_150_1pct.jsonl and
+note_50_5pct.jsonl: `bench/incomplete/validate.py` on dev seeds 1997-1999. These are the
+same data arrays the head-to-head had used, and the 30 incomplete forecast fits there
+repeat head-to-head fits, so they are not fresh. Right equations warned in 0 of 72 fits;
+incomplete or wrong-shaped equations warned in 18 of 30 fits at 150 points and 7 of 30
+at 50 points.
+
+**Validation, bar committed before the run.** Same script and cases, seeds 3001-3003
+(never used before), records bench/incomplete/fresh_150_1pct.jsonl and
+fresh_50_5pct.jsonl. Default fit() (all models, cv=1, holdout 0.2), random and forecast
+splits, 150 points at 1% noise and 50 points at 5% noise (noise SD as a fraction of the
+clean signal's range). Six right equations: Duffing, quadratic drag, logistic, tanh
+spring, pendulum, Michaelis-Menten. Five wrong ones, called "incomplete" in the records and the warning's text: a linear spring for the Duffing,
+tanh and pendulum forces (a missing cubic term, or the wrong shape), linear drag for
+quadratic drag, and first-order decay for Michaelis-Menten.
+- Ships if at most 2 of the 72 right-equation fits warn, AND at least 12 of the 30 wrong
+  fits at 150 points warn (the development run gave 18; under 12 would mean that was luck).
+- The 50-point hit count is reported, with no bar.
+- Report: `python bench/incomplete/validate.py --report bench/incomplete/fresh_150_1pct.jsonl
+  bench/incomplete/fresh_50_5pct.jsonl`.
+- Otherwise 1.2.0 does not ship, and the rule is not changed after seeing these runs.
+
+**Result: passed.** Run after commit d02cb22, which holds the bar above.
+
+| | right equation warns | wrong equation warns |
+|---|---|---|
+| 150 points, 1% | 0 of 36 fits | 19 of 30 fits |
+| 50 points, 5% | 0 of 36 fits | 6 of 30 fits |
+
+At 150 points, every wrong fit warned on both splits for the missing cubic term (Duffing)
+and for first-order decay (Michaelis-Menten). The tanh spring and the pendulum warned on
+every random split and on no forecast split.
+
+There were 11 misses at 150 points:
+- **Linear drag:** 5 of 6 fits were missed. In 4 of them the classical fit was beaten
+  beyond the noise, but by only 1.19x to 1.499x, under the margin (three of them at
+  1.455x, 1.495x and 1.499x). In the fifth it was tied.
+- **Tanh spring and pendulum, forecast splits:** the lowest model was the PINN or the
+  physics polynomial. Both were also given the wrong equation. The classical fit was 1.15x to
+  1.23x behind, and tied in one of the six.
+
+The smallest ratio that warned was 1.56x at 150 points and 1.54x at 50 points. A warning is evidence; no warning is not
+evidence of a complete equation.
+
+
+**Release.** Full suite at e12e133 (the code as released; later commits change only text
+and one comment): 302 passed, Python 3.13 (bench/incomplete/pytest_1.2.0.log). Writing
+preflight and recheck: release/PREFLIGHT-1.2.0-2026-12-08.md and its RECHECK file in the
+development repository (not published).

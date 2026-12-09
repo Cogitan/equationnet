@@ -161,6 +161,9 @@ def _noise_bound(e: np.ndarray) -> float:
     return float(np.sqrt(np.mean(e ** 2)) * np.sqrt(n / chi2.ppf(0.025, n)))
 
 
+INCOMPLETE_RATIO = 1.5      # equation_notes: classical fit's held-out error (the table's) vs the lowest
+INCOMPLETE_MIN_POINTS = 3   # equation_notes: fewest held-out points it judges on
+
 TIE_SE = 2.0   # how many standard errors of the best model's held-out MSE count as a tie
 
 
@@ -334,6 +337,51 @@ class Result:
                              "before trusting one value.")
         return notes
 
+    def equation_notes(self) -> list[str]:
+        """A warning when the held-out data say the equation, as written, misses something.
+
+        The classical fit follows the equation exactly, so when the equation is right no
+        other model should beat it by more than the noise. When it finished but is not
+        within the noise of the lowest held-out error (not in Result.tied), something
+        else explains the held-out data better: the equation leaves something out, or
+        the classical fit did not find its best constants.
+
+        Stricter than the tie rule, because a warning claims more than a pick: the
+        classical fit's held-out error (the table's number) must also be at least
+        INCOMPLETE_RATIO times the lowest, with at least INCOMPLETE_MIN_POINTS held-out
+        points scored. Set on the benchmark and real-data records: with an exactly right
+        equation the tie rule alone left the classical fit out in 2 of 12 synthetic runs,
+        at 1.10x and 1.20x; the known-wrong runs it left out were 1.65x to 12.6x (the other
+        known-wrong runs were tied). Validation: TESTPLAN.md, "1.2.0".
+
+        Silent when the classical fit is the lowest or within this margin, which is
+        also what too little data looks like: a missing term can be there and still be
+        within the noise, so silence is not a clean bill of health."""
+        ref = self.candidates.get("equation_fit")
+        r = self.ranked
+        if ref is None or not ref.ok or not r or ref is r[0] or ref in self.tied:
+            return []
+        low = r[0]
+        scored = ref.holdout_errors
+        if scored is not None and len(scored) < INCOMPLETE_MIN_POINTS:
+            return []
+        # the numbers the table shows (with cv > 1, the mean over folds), so the warning
+        # and the table agree
+        if ref.holdout_rmse < INCOMPLETE_RATIO * low.holdout_rmse:
+            return []
+        head = (f"the classical fit, which follows the equation exactly, has held-out error "
+                f"{ref.holdout_rmse:.4g}; {low.title} has {low.holdout_rmse:.4g}, lower by more "
+                "than the noise. ")
+        if self.equation.ufuncs:
+            names = ", ".join(sorted({u.name for u in self.equation.ufuncs}))
+            return [head + f"The classical fit takes {names} to be a cubic, which may be too "
+                    f"simple a shape (compare the models' learned {names}); or the equation "
+                    "leaves something else out, or the classical fit did not find its best "
+                    "constants."]
+        return [head + "Either the equation leaves something out, or the classical fit did not "
+                "find its best constants. If the equation should be complete, check it; for a "
+                "part you are unsure of, an unknown function such as f(u) lets the data fill it in."]
+
     def table(self) -> str:
         eq = self.equation
         if self.folds > 1:
@@ -405,7 +453,8 @@ class Result:
                              "generous one, so that a tie goes to a built-in model.")
         lines += [f"note ({c.title}): {c.note}" for c in order if c.ok and c.note]
         lines += [f"note: {n}" for n in self.notes]
-        mine = [c for c in self.candidates.values() if c.yours]
+        lines += [f"equation may be incomplete: {n}" for n in self.equation_notes()]
+        mine =[c for c in self.candidates.values() if c.yours]
         if mine:
             lines.append(f"yours: {', '.join(c.name for c in mine)}, scored on the same held-out points "
                          "as the built-in models. Constants are shown only if your model has "
