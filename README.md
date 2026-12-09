@@ -332,6 +332,15 @@ its numbers can differ slightly from the table's.
   `models`. Its silence is no
   proof the equation is complete. It was tested on simulated one-variable ODEs with
   the default models and one held-out split.
+- That line is a size check, not a significance test. On average it fires only when the
+  classical fit's misfit is at least about 1.1 times the noise RMS, however many points
+  there are. With many points, a misfit well below the noise can still be statistically
+  clear. A model comparison such as BIC (one exponential against two, say) detects it,
+  and this line usually does not. For decays with 201 points and 3% noise, the expected
+  held-out ratio is 1.13 for a two-exponential decay and 1.08 for a stretched one. BIC's
+  expected preference for two exponentials is 47 and 24, above the usual 10 for "very
+  strong". These are expected values; single fits scatter around them
+  (`bench/incomplete/size_vs_significance.py`; TESTPLAN.md, "1.2.1").
 - The classical solver handles one variable, or one space variable plus time in
   the form `u_t = F(u, u_x, u_xx)` with fixed-value edges.
 - Classical ODE (ordinary differential equation) fit: a start read off the data
@@ -498,6 +507,8 @@ can see.
 
 ## Status
 
+1.2.1: documentation only: the limit above (the "equation may be incomplete" line is a
+size check, not a significance test).
 1.2.0: an "equation may be incomplete" line when the classical fit is beaten on
 held-out points by more than the noise and by at least 1.5x (see above), and
 `Result.equation_notes()`. No score, tie, pick or constant changes.

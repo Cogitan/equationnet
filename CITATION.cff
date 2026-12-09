@@ -13,7 +13,7 @@ authors:
     affiliation: Cogitan
     orcid: "https://orcid.org/0009-0009-7022-4986"
 doi: 10.5281/zenodo.24570010
-version: 1.2.0
+version: 1.2.1
 date-released: 2026-12-08
 license: MIT
 repository-code: "https://github.com/Cogitan/equationnet"

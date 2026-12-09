@@ -1,0 +1,13 @@
+truth                                     N  sigma  held-out ratio  expected dBIC
+two-exponential (0.7, 0.3 at T1/5)       51     1%            2.06          158.6
+two-exponential (0.7, 0.3 at T1/5)       51     3%            1.17           12.4
+two-exponential (0.7, 0.3 at T1/5)      201     1%            1.87          492.9
+two-exponential (0.7, 0.3 at T1/5)      201     3%            1.13           47.1
+quasiparticle form (n=1, tau=T1)         51     1%            1.42           45.6
+quasiparticle form (n=1, tau=T1)         51     3%            1.05           -0.1
+quasiparticle form (n=1, tau=T1)        201     1%            1.37          167.8
+quasiparticle form (n=1, tau=T1)        201     3%            1.05           11.0
+stretched (beta=0.8)                     51     1%            1.79          103.9
+stretched (beta=0.8)                     51     3%            1.12            6.3
+stretched (beta=0.8)                    201     1%            1.59          288.3
+stretched (beta=0.8)                    201     3%            1.08           24.4

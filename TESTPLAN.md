@@ -1836,3 +1836,40 @@ evidence of a complete equation.
 and one comment): 302 passed, Python 3.13 (bench/incomplete/pytest_1.2.0.log). Writing
 preflight and recheck: release/PREFLIGHT-1.2.0-2026-12-08.md and its RECHECK file in the
 development repository (not published).
+
+## 1.2.1 (2026-12-08): documentation only
+
+A planned test of the warning on superconducting-qubit T1 decays (planned outside this
+repository) was stopped before running, because its expected outcome on idealized decays
+can be computed. The warning needs the classical fit's held-out error to be 1.5x the
+lowest. With the lowest model at the noise level, that means a misfit of at least about
+1.12 times the noise RMS (sqrt(1 + (m/sigma)^2) >= 1.5), independent of the number of
+points N. A model comparison's evidence grows with N.
+
+`python bench/incomplete/size_vs_significance.py` (output in size_vs_significance.txt)
+uses noiseless decays sampled to 5 T1 and gives expected values. The BIC gain is for a
+double exponential plus offset against a single one: N (m1^2 - m2^2)/sigma^2 + 2 - 2 ln N.
+Above 10 is the usual "very strong" (Kass and Raftery, J. Am. Stat. Assoc. 90, 773 (1995)).
+
+| decay | N | noise | expected held-out ratio | expected BIC gain |
+|---|---|---|---|---|
+| two-exponential | 51 | 1% | 2.06 | 158.6 |
+| two-exponential | 51 | 3% | 1.17 | 12.4 |
+| two-exponential | 201 | 1% | 1.87 | 492.9 |
+| two-exponential | 201 | 3% | 1.13 | 47.1 |
+| quasiparticle form | 51 | 1% | 1.42 | 45.6 |
+| quasiparticle form | 51 | 3% | 1.05 | -0.1 |
+| quasiparticle form | 201 | 1% | 1.37 | 167.8 |
+| quasiparticle form | 201 | 3% | 1.05 | 11.0 |
+| stretched, beta 0.8 | 51 | 1% | 1.79 | 103.9 |
+| stretched, beta 0.8 | 51 | 3% | 1.12 | 6.3 |
+| stretched, beta 0.8 | 201 | 1% | 1.59 | 288.3 |
+| stretched, beta 0.8 | 201 | 3% | 1.08 | 24.4 |
+
+At 1% noise the two-exponential and stretched decays exceed 1.5x on average, so the line
+would usually fire. At 3% noise none of the decays reaches 1.5x on average, while the BIC gain
+is above 10 for every 201-point decay. The quasiparticle form stays under 1.5x even at 1%
+noise, where its BIC gain is 46 to 168. These are expected values. Single noisy fits scatter
+around them, so with few held-out points the line can fire below 1.5x expected, and can
+miss above it. The README's limits now say the line is a size check, not a significance
+test. No code change.
