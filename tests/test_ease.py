@@ -230,3 +230,84 @@ def test_cli_help_after_arguments_and_residuals_need_the_classical_fit(capsys):
     assert "usage:" in capsys.readouterr().out
     assert main(["fit", "u_t = -k*u", "data.csv", "--models", "poly", "--residuals", "r.csv"]) == 2
     assert "add equation_fit to --models" in capsys.readouterr().err
+
+
+# ---- third round: the items left open after 1.3.0 ----------------------------------------
+
+def _cooling_csv(tmp_path, head="id,time_s,temp_C,label", n=31):
+    t = np.arange(n) * 120.0
+    u = 21.5 + 68.5 * np.exp(-0.0011 * t) + 0.2 * np.random.default_rng(3).standard_normal(n)
+    rows = [f"{i},{a:g},{b:.4f},cup{i % 2}" for i, (a, b) in enumerate(zip(t, u))]
+    path = tmp_path / "c.csv"
+    path.write_text(head + "\n" + "\n".join(rows) + "\n", encoding="utf-8")
+    return path
+
+
+def test_unused_and_text_columns_are_left_out_and_the_time_column_found(tmp_path):
+    r = en.fit("u' = -k*(u - Ta)", _cooling_csv(tmp_path), columns={"u": "temp_C"},
+               models=["equation_fit"], verbose=False)
+    assert abs(r.constants["k"][0] - 0.0011) < 5e-5
+    tab = r.table()
+    assert "left out columns 'id', 'label': not in the equation" in tab
+    assert "read 'time_s' as the equation's variable t" in tab
+    assert "t = time_s" in tab
+
+
+def test_a_left_out_column_the_data_needs_still_stops():
+    # a grid in x and t, written as if u depended on t only: without x the same t repeats
+    t, x = np.meshgrid(np.linspace(0, 2, 10), np.linspace(0, 1, 8))
+    u = (1 + x) * np.exp(-0.9 * t)
+    data = {"t": t.ravel(), "x": x.ravel(), "u": u.ravel()}
+    with pytest.raises(ValueError, match=r"'x' are not in the equation.*appears more than once"):
+        en.fit("u_t = -k*u", data, models=["equation_fit"], verbose=False)
+
+
+def test_the_guessed_variable_note_uses_the_equation_s_letter():
+    x = np.linspace(0, 3, 40)
+    data = {"pos": x, "id": np.arange(40.0)[::-1], "u": 2 * np.exp(-0.7 * x)}
+    r = en.fit("u_x = -k*u", data, models=["equation_fit"], verbose=False)
+    tab = r.table()
+    assert "read 'pos' as the equation's variable x" in tab and "columns={'x': ...}" in tab
+
+
+def test_a_text_column_the_equation_uses_still_stops(tmp_path):
+    path = tmp_path / "d.csv"
+    path.write_text("t,u\n0,1\n1,abc\n2,3\n3,4\n4,5\n5,6\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="'abc' is not a number"):
+        en.fit("u_t = -k*u", path, models=["equation_fit"], verbose=False)
+
+
+def test_no_time_column_and_no_way_to_tell_says_which_to_name(tmp_path):
+    t, u = logistic(40)
+    data = {"a": t, "b": t * 2, "u": u}
+    with pytest.raises(ValueError, match=r"columns=\{'t': 'a'\}"):
+        en.fit("u' = r*u*(1 - u/K)", data, models=["equation_fit"], verbose=False)
+
+
+def test_learned_function_is_shown_and_returned():
+    t = np.linspace(0, 8, 120)
+    u = 50 / (1 + 49 * np.exp(-0.8 * t)) + 0.2 * np.random.default_rng(0).standard_normal(120)
+    r = en.fit("u_t = f(u)", {"t": t, "u": u}, models=["equation_fit", "poly"], verbose=False)
+    line = next(x for x in r.summary().splitlines() if x.startswith("learned:"))
+    assert line.startswith("learned:   f(u) = ") and "a cubic" in line
+    d = r.learned()
+    assert set(d) == {"u", "f", "model"} and len(d["u"]) == 50
+    assert abs(np.interp(25, d["u"], d["f"]) - 10.0) < 1.0       # true f(25) = 0.8*25*(1 - 25/50)
+    with pytest.raises(RuntimeError):
+        en.fit("u_t = -k*u", {"t": t, "u": u}, models=["equation_fit"], verbose=False).learned()
+
+
+def test_cli_options_first_predict_at_values_and_out_file(tmp_path, capsys):
+    from equationnet.cli import _equation_and_data_first
+    assert _equation_and_data_first(["fit", "--known", "k=1", "c=2", "u_t = -k*u", "d.csv",
+                                     "--models", "poly", "spline"]) == \
+        ["fit", "u_t = -k*u", "d.csv", "--known", "k=1", "c=2", "--models", "poly", "spline"]
+    path = _cooling_csv(tmp_path, head="id,time_s,temp_C,label")
+    code = main(["fit", "--columns", "u=temp_C", "u' = -k*(u - Ta)", str(path), "--models",
+                 "equation_fit", "--predict-at", "4000,5000"])
+    out = capsys.readouterr().out
+    assert code == 0 and "4000  ->" in out and "5000  ->" in out
+    assert main(["fit", "u' = -k*(u - Ta)", str(path), "--predict-at", "soon"]) == 2
+    assert "not numbers" in capsys.readouterr().err
+    assert main(["fit", "u' = -k*(u - Ta)", str(path), "--out", str(path)]) == 2
+    assert "is a file" in capsys.readouterr().err

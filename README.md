@@ -70,6 +70,16 @@ noise standard deviation 0.05. The full output is recorded in `examples/spring_o
 `fit` also prints one progress line per model first. Times vary from run to run, and so does
 the neural network's error a little.)
 
+### Writing the equation
+
+Derivatives of the measured column `u`: `u'`, `u''` (or `du/dt`, `d2u/dt2`) for one
+variable; `u_t`, `u_xx` for several. Write every multiplication (`k*u`); powers are `^`.
+Functions such as `exp`, `sin` and `log`, and `pi`, are math; any other name that is not a
+data column is a constant to fit, such as `k` or `Ta` (unless you give its value in
+`known=`). `f(u)` is a function you don't know, learned from the data. Examples:
+`u' = -k*(u - Ta)`, `u_t = r*u*(1 - u/K)`, `u'' + c*u' + k*u = 0`, `u_t = D*u_xx`,
+`u_t = f(u)`. The full table is in "Writing equations" below.
+
 ### Your own data
 
 Use your CSV's own column names; tell equationnet which column the equation's `u` is.
@@ -93,7 +103,13 @@ equationnet fit "u' = -k*(u - Ta)" examples/coffee.csv --columns u=temp_C --resi
 
 With one time column, `u'` reads it as `t` whatever it is called, and `temp_C' = ...` works
 too (the equation names the measured column). Units in the header, as in `t (s)`, are read
-as the name before them. The table says how it read each of these. Write every
+as the name before them. Columns the equation does not use (an id, a label, a second
+sensor) are left out, and the table names them; if leaving one out would make the same
+`t` appear more than once, it stops instead, since `u` then seems to depend on that
+column. In an equation with one variable and no column of that name, the only column that
+always increases is read as that variable; if several do, the one named like a time
+(such as `time_s` or `t_ms`). The table says how it read each
+of these. Write every
 multiplication (`k*u`, not `ku`); `du/dt`, `d2u/dt2`, `e^x` and `Exp(x)` are read as `u_t`,
 `u_tt`, `exp(x)` and `exp(x)`, and the table says so.
 
@@ -106,6 +122,8 @@ multiplication (`k*u`, not `ku`); `du/dt`, `d2u/dt2`, `e^x` and `Exp(x)` are rea
   not run. Then, does it beat no equation (a data-only model)?
 - `constants:` the classical fit's constants with one standard error, and a tag saying when
   not to trust them (the equation looks incomplete, or a constant is not pinned down).
+- `learned:` for an unknown function such as `f(u)`, what it came out as over the range of
+  your data (`result.learned()`, `--learned FILE`).
 - `returned:` the model `result.best` gives you, and why.
 - The table ranks the models by held-out error: the RMS error, in your measured column's
   units, on points no model trained on; lower is better. `=` marks models the data cannot
@@ -246,8 +264,10 @@ Functions that are not smooth or take two arguments (`sign`, `max`, `min`, `floo
 Examples: `u_t = r*u*(1 - u/K)`, `u_t = D*u_xx`, `u_t + u*u_x = nu*u_xx`,
 `u'' + c*u' + f(u) = 0`.
 
-The data needs one column per variable plus the target (default `u`). Columns
-other than the target are the variables, in order.
+The data needs one column per variable plus the target (default `u`). Once the variable
+columns carry the equation's letters (or one variable can be found as above), columns the
+equation does not use are left out and the table says which, unless that would make the
+same point appear more than once.
 
 ## Options
 
@@ -628,6 +648,16 @@ can see.
 
 ## Status
 
+1.3.1: easier to use with your own data. No score, fit, warning or check changed.
+- Columns the equation does not use, including text columns, are left out with a note
+  instead of stopping the fit. If leaving one out would repeat a point, it still stops.
+- With one variable and no column of its name, the only column that always increases (or,
+  of several, the one named like a time) is read as that variable, with a note.
+- The summary shows a learned unknown function (`learned:`, `result.learned()`,
+  `--learned FILE`).
+- `predict_at` accepts your own column names, as `columns=` does.
+- Command line: options may come before the equation and the data; `--predict-at` takes
+  values such as `7` or `7,8,9`; `--out` naming a file stops before the fit.
 1.3.0: three changes to what equationnet tells you, and ease of use.
 - The leftover-shape check (see above): `Result.shape`, `Result.shape_notes()`, a
   `leftover shape:` line in the table, and its warning in `Result.equation_notes()`.

@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+from pathlib import Path
 
 from .fit import fit, generate
 from .models import MODELS, VERSION, NotApplicable
@@ -46,9 +47,11 @@ def cli_words(text: str) -> str:
     """Python advice in messages, put in command-line terms."""
     text = re.sub(r"pass known=\{'(\w+)': \.\.\.\}", r"pass --known \1=VALUE", text)
     text = re.sub(r"columns=\{'(\w+)': '([^']+)'\}", r"--columns \1=\2", text)
+    text = re.sub(r"columns=\{'(\w+)': \.\.\.\}", r"--columns \1=COLUMN", text)
     text = re.sub(r"target='([^']+)'", r"--target \1", text)
     text = text.replace('pick="lowest"', "--pick lowest")
     text = text.replace("plot result.residuals()", "write them with --residuals FILE and plot them")
+    text = text.replace("result.learned() gives it on a grid", "--learned FILE writes it on a grid")
     text = text.replace("returned:  ", "returned:  ").replace(" (result.best)", "")
     return text
 
@@ -60,6 +63,37 @@ def _cv(text: str):
         return int(text)
     except ValueError:
         raise ValueError(f"--cv takes 'auto' or a whole number of folds, not {text!r}") from None
+
+
+_MANY = {"--known": lambda x: re.fullmatch(r"[A-Za-z]\w*=[^\s=*/^'()]*", x),
+         "--columns": lambda x: re.fullmatch(r"[A-Za-z][A-Za-z0-9]*=[^=*/^']+", x),
+         "--models": lambda x: x in MODELS or x == "all"}
+_ONE = {"--target", "--residuals", "--learned", "--split", "--holdout", "--seed", "--cv", "--predict-at",
+        "--pick", "--out"}
+
+
+def _equation_and_data_first(argv):
+    """Options that take several values (--known k=1 c=2) swallow whatever follows them,
+    so `fit --known k=1 "eq" data.csv` used to lose the equation and the data. Values are
+    recognized by their shape (NAME=VALUE, a model name); anything else is the equation
+    or the data, moved to the front."""
+    pos, opts, i = [], [], 1
+    while i < len(argv):
+        x = argv[i]
+        if x.startswith("--") and "=" not in x and x in _MANY:
+            opts.append(x)
+            i += 1
+            while i < len(argv) and not argv[i].startswith("--") and _MANY[x](argv[i]):
+                opts.append(argv[i])
+                i += 1
+            continue
+        if x.startswith("--") and "=" not in x and x in _ONE:
+            opts.extend(argv[i:i + 2])
+            i += 2
+            continue
+        (opts if x.startswith("--") else pos).append(x)
+        i += 1
+    return [argv[0], *pos, *opts]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -85,6 +119,8 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("--residuals", metavar="FILE",
                    help="write the classical fit's leftover error (data minus its curve) to a CSV, "
                         "to plot against the variable")
+    f.add_argument("--learned", metavar="FILE",
+                   help="write the unknown function the fit learned (f in u_t = f(u)) to a CSV")
     f.add_argument("--known", nargs="*", metavar="NAME=VALUE", help="constants you already know")
     f.add_argument("--models", nargs="*", choices=list(MODELS), help="default: all")
     f.add_argument("--split", choices=["random", "forecast"], default="random")
@@ -108,6 +144,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("models", help="list the models")
 
     if len(argv) >= 2 and argv[0] == "fit" and not {"-h", "--help"} & set(argv):
+        argv = _equation_and_data_first(argv)
         pos = []
         for x in argv[1:]:          # the positionals: everything before the first option
             if x.startswith("--"):
@@ -132,12 +169,24 @@ def main(argv: list[str] | None = None) -> int:
         if a.cmd == "script":
             print(generate(a.equation, a.model, target=a.target, indep=a.vars, known=_known(a.known)))
             return 0
+        if a.out and Path(a.out).exists() and not Path(a.out).is_dir():
+            raise ValueError(f"--out {a.out} is a file; --out names a folder for the scripts")
+        at = a.predict_at
+        if at is not None and not Path(at).exists():
+            try:
+                at = [float(v) for v in re.split(r"[,\s]+", at.strip()) if v]
+            except ValueError:
+                raise ValueError(f"--predict-at: no file {at!r}, and it is not numbers. Give a CSV "
+                                 "with a column for each variable, or values of the variable such "
+                                 "as 7 or 7,8,9") from None
+            if not at:
+                raise ValueError("--predict-at is empty")
         if a.residuals and a.models and "equation_fit" not in a.models:
             raise ValueError("--residuals writes the classical fit's leftover error; add "
                              "equation_fit to --models")
         res = fit(a.equation, a.data, target=a.target, known=_known(a.known),
                   models=a.models or "all", split=a.split, holdout=a.holdout, seed=a.seed,
-                  cv=_cv(a.cv), predict_at=a.predict_at, pick=a.pick, columns=_columns(a.columns))
+                  cv=_cv(a.cv), predict_at=at, pick=a.pick, columns=_columns(a.columns))
         print()
         print(cli_words(res.summary()))
         print()
@@ -153,27 +202,42 @@ def main(argv: list[str] | None = None) -> int:
                        header=",".join(r), comments="")
             print(f"\nleftover error of the classical fit written to {a.residuals} "
                   f"(columns: {', '.join(r)})")
-        if a.predict_at:
-            from pathlib import Path
-
+        if a.learned:
+            import numpy as np
+            try:
+                d = res.learned()
+            except (RuntimeError, ValueError) as exc:
+                print(f"\nproblem: --learned: {exc}", file=sys.stderr)
+                return 2
+            cols = [k for k in d if k != "model"]
+            np.savetxt(a.learned, np.column_stack([d[k] for k in cols]), delimiter=",",
+                       header=",".join(cols), comments="")
+            print(f"\n{cols[1]} learned by {d['model']} written to {a.learned} (columns: {', '.join(cols)})")
+        if at is not None:
             import numpy as np
 
             from .fit import _as_points
-            pts = _as_points(a.predict_at, res.equation.indep)
+            renamed = next((c.aliases for c in res.candidates.values() if c.aliases), None)
+            pts = _as_points(at, res.equation.indep, aliases=renamed)
             pred = res.best.predict(pts)
-            out = Path(a.predict_at).with_name(Path(a.predict_at).stem + f"_{res.best.name}_pred.csv")
-            np.savetxt(out, np.column_stack([pts, pred]), delimiter=",",
-                       header=",".join(res.equation.indep + ["prediction"]), comments="")
-            print(f"\npredictions of {res.best.title} at {a.predict_at} written to {out}")
-            for row, p in list(zip(pts, pred))[:20]:
+            if isinstance(at, list):
+                print(f"\npredictions of {res.best.title}:")
+            else:
+                out = Path(at).with_name(Path(at).stem + f"_{res.best.name}_pred.csv")
+                np.savetxt(out, np.column_stack([pts, pred]), delimiter=",",
+                           header=",".join(res.equation.indep + ["prediction"]), comments="")
+                print(f"\npredictions of {res.best.title} at {at} written to {out}")
+            rows = list(zip(pts, pred))
+            shown = rows if isinstance(at, list) else rows[:20]
+            for row, p in shown:
                 print("  " + ", ".join(f"{v:g}" for v in row) + f"  ->  {p:.6g}")
+            if len(shown) < len(rows):
+                print(f"  (first {len(shown)} of {len(rows)}; all are in the file)")
         if a.out:
             paths = res.save_scripts(a.out)
             print(f"\nscripts written: {', '.join(str(x) for x in paths)}")
             renamed = next((c.aliases for c in res.candidates.values() if c.aliases), None)
             if renamed and res._data is not None:
-                from pathlib import Path
-
                 import numpy as np
                 X, y = res._data
                 copy = Path(a.out) / "data_for_scripts.csv"

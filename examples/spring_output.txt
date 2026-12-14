@@ -1,12 +1,11 @@
-# equationnet 1.3.0, 2026-12-14: print(en.fit("u_tt + c*u_t + k*u = 0", en.example_data("spring")))
+# equationnet 1.3.1, 2026-12-14: print(en.fit("u_tt + c*u_t + k*u = 0", en.example_data("spring")))
 # (progress lines first; times vary from run to run, and so does the neural network's error a little)
-  Polynomial (data only)             0.05869  (0.8s)
-  Smoothing spline (data only)       0.05551  (54.2s)
-  Equation fit (classical)           0.05754  (13.0s)
-  Polynomial + equation              0.05727  (242.6s)
-  Neural network (data only)         0.2913  (3.3s)
-  PINN (neural network + equation)   0.0571  (3.0s)
-
+  Polynomial (data only)             0.05869  (0.0s)
+  Smoothing spline (data only)       0.05551  (0.3s)
+  Equation fit (classical)           0.05754  (11.3s)
+  Polynomial + equation              0.05727  (2.6s)
+  Neural network (data only)         0.2913  (1.5s)
+  PINN (neural network + equation)   0.0571  (2.8s)
 verdict:   no sign your equation is wrong: the classical fit is within the noise of the lowest held-out error; the leftover-shape check did not run (40 points; it needs at least 50).
            Not proof it is complete: a small missing term can hide in the noise, and a constant you know from elsewhere is the best cross-check.
            Against no equation: the data cannot tell whether it helps (tied with Smoothing spline (data only) on the held-out points).
@@ -19,12 +18,12 @@ split: random, 32 points to train, 8 held out
 
 rank model                              held-out error    time   fitted
 -----------------------------------------------------------------------
-1  = Smoothing spline (data only)              0.05551   54.2s   -
-2  y PINN (neural network + equation)           0.0571    3.0s   yardstick, not an answer
-3  y Polynomial + equation                     0.05727  242.6s   yardstick, not an answer
-4  = Equation fit (classical)                  0.05754   13.0s   c=0.324+-0.015, k=4.029+-0.043
-5  = Polynomial (data only)                    0.05869    0.8s   -
-6    Neural network (data only)                 0.2913    3.3s   -
+1  = Smoothing spline (data only)              0.05551    0.3s   -
+2  y PINN (neural network + equation)           0.0571    2.8s   yardstick, not an answer
+3  y Polynomial + equation                     0.05727    2.6s   yardstick, not an answer
+4  = Equation fit (classical)                  0.05754   11.3s   c=0.324+-0.015, k=4.029+-0.043
+5  = Polynomial (data only)                    0.05869    0.0s   -
+6    Neural network (data only)                 0.2913    1.5s   -
 
 best: Equation fit (classical). Held-out error is the RMS error on data the models never saw.
 =     3 models are within the noise of the lowest error on these 8 held-out points, so the data cannot tell them apart.

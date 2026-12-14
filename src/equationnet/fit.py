@@ -757,6 +757,11 @@ class Result:
             lines.append(f"constants: {vals}  [{tag}]")
         elif ef is not None and ef.ok:
             lines.append("constants: none to fit.")
+        for name in (self.equation.ufunc_names if self.equation.ufuncs else []):
+            try:
+                lines.append("learned:   " + self._learned_line(name))
+            except Exception:                 # never let the summary fail on this line
+                pass
         b = self.best
         if self.pick == "lowest" or b is self.answers[0]:
             why = "the lowest held-out error"
@@ -766,6 +771,70 @@ class Result:
         use = "" if b.uses_equation else ", for predictions; it does not use your equation"
         lines.append(f"returned:  {b.title} (result.best): {why}{use}.")
         return "\n".join(lines)
+
+    def _learned_from(self):
+        """The model whose learned functions are shown: the returned one if it uses the
+        equation, else the classical fit, else the best equation model that ran."""
+        def has(c):
+            return c is not None and c.ok and c.uses_equation and \
+                "learned_function" in (c.namespace or {})
+        if has(self.best):
+            return self.best
+        ef = self.candidates.get("equation_fit")
+        if has(ef):
+            return ef
+        return next((c for c in self.ranked if has(c)), None)
+
+    def _argument_range(self, name):
+        """(argument text, low, high) of the unknown function over the data."""
+        import sympy as sp
+        u = next(u for u in self.equation.ufuncs if u.name == name)
+        X, y = self._data
+        env = {self.equation.target: y, **{v: X[:, i] for i, v in enumerate(self.equation.indep)}}
+        try:
+            fn = sp.lambdify([sp.Symbol(k) for k in env], u.arg, "numpy")
+            z = np.broadcast_to(np.asarray(fn(*env.values()), float), y.shape)
+        except Exception:
+            z = y
+        z = z[np.isfinite(z)]
+        return str(u.arg), float(z.min()), float(z.max())
+
+    def learned(self, name: str | None = None, points: int = 50) -> dict:
+        """An unknown function the fit learned (f in u_t = f(u)), on a grid over the range
+        its argument takes in your data: {argument: grid, name: values, "model": title}.
+        From the returned model if it uses the equation, else the classical fit. Outside
+        the data's range the values are guesses."""
+        if not self.equation.ufuncs:
+            raise RuntimeError("the equation has no unknown function to learn")
+        name = name or self.equation.ufunc_names[0]
+        if name not in self.equation.ufunc_names:
+            raise ValueError(f"no unknown function {name!r}; the equation has "
+                             f"{', '.join(self.equation.ufunc_names)}")
+        c = self._learned_from()
+        if c is None or self._data is None:
+            raise RuntimeError("no model that uses the equation ran, so nothing was learned")
+        arg, lo, hi = self._argument_range(name)
+        z = np.linspace(lo, hi, points)
+        return {arg: z, name: np.asarray(c.learned_function(name, z), float), "model": c.title}
+
+    def _learned_line(self, name):
+        d = self.learned(name, points=5)
+        arg, model = next(k for k in d if k not in (name, "model")), d["model"]
+        z, v = d[arg], d[name]
+        where = f"over {arg} = {z[0]:.4g} to {z[-1]:.4g}, the range in your data"
+        ef = self.candidates.get("equation_fit")
+        if ef is not None and model == ef.title:
+            zz = np.linspace(z[0], z[-1], 4)
+            coef = np.polynomial.polynomial.polyfit(zz, self.learned(name, 4)[name], 3) \
+                if z[0] < z[-1] else [v[0], 0, 0, 0]
+            formula = f"{coef[0]:.4g}" + "".join(
+                f" {'-' if c < 0 else '+'} {abs(c):.4g}*{arg}" + (f"^{k}" if k > 1 else "")
+                for k, c in enumerate(coef) if k)
+            return (f"{name}({arg}) = {formula}  [a cubic, from {model}; {where}; outside it a "
+                    f"guess; result.learned() gives it on a grid]")
+        pairs = ", ".join(f"{name}({a:.4g}) = {b:.4g}" for a, b in zip(z, v))
+        return (f"{pairs}  [from {model}; {where}; outside it a guess; result.learned() gives it "
+                "on a grid]")
 
     def __repr__(self) -> str:
         return self.summary() + "\n\n" + self.table()
@@ -855,17 +924,28 @@ def _read_csv(path) -> dict[str, np.ndarray]:
     if not body:
         raise ValueError(f"{path.name} has a header but no data rows (need at least {MIN_POINTS} points)")
     cols = {n: [] for n in names}
+    text = {}                 # column -> the first cell that is not a number
     for i, r in enumerate(body, start=1):
         if len(r) != len(names):
             raise ValueError(f"data row {i} of {path.name} has {len(r)} values; the header has {len(names)}")
         for n, cell in zip(names, r):
-            cols[n].append(_number(cell, i, n))
-    out = {n: np.asarray(v, float) for n, v in cols.items()}
-    empty = [n for n, v in out.items() if not np.isfinite(v).any()]
+            if n in text:
+                continue
+            try:
+                cols[n].append(_number(cell, i, n))
+            except ValueError as exc:
+                text[n] = str(exc)
+    out = {n: (_Text(text[n]) if n in text else np.asarray(v, float)) for n, v in cols.items()}
+    empty = [n for n, v in out.items() if not isinstance(v, _Text) and not np.isfinite(v).any()]
     if empty:
         raise ValueError(f"column(s) {', '.join(map(repr, empty))} of {path.name} have no values; "
                          "remove them")
     return out
+
+
+class _Text(str):
+    """A data column that is not numbers (a label, a date): it stops the fit only if the
+    equation uses it. Holds the message saying which cell is not a number."""
 
 
 def _columns_from(data) -> dict[str, np.ndarray]:
@@ -882,8 +962,8 @@ def _columns_from(data) -> dict[str, np.ndarray]:
         try:
             cols[name] = np.asarray(v, float).ravel()
         except (TypeError, ValueError):
-            raise ValueError(f"column '{name}' contains values that are not numbers") from None
-    lengths = {n: len(v) for n, v in cols.items()}
+            cols[name] = _Text(f"column '{name}' contains values that are not numbers")
+    lengths = {n: len(v) for n, v in cols.items() if not isinstance(v, _Text)}
     if len(set(lengths.values())) > 1:
         raise ValueError("the columns have different lengths: " +
                          ", ".join(f"{n} {k}" for n, k in lengths.items()))
@@ -953,6 +1033,61 @@ def _load_data(data, target: str, columns: dict | None = None, equation: str = "
                     f"keeps the equation as written, or target='{shown}' with that name in the "
                     "equation.")
         raise ValueError(f"the data has no column '{target}' (columns: {', '.join(cols)}).{hint or ' Name the measured column with target=... (and use that name in the equation), or map it with columns=...'}")
+    if isinstance(cols[target], _Text):
+        raise ValueError(str(cols[target]))
+    left_out, time_guess, why, time_letter = [], None, "", "t"
+    others = [c for c in cols if c != target]
+    if equation and len(others) > 1:
+        names = set(re.findall(r"[A-Za-z]\w*", equation))
+        primes = bool(re.search(rf"\b{re.escape(target)}'", equation))
+        letters = set("".join(re.findall(rf"\b{re.escape(target)}_([A-Za-z]+)\b", equation)))
+        if primes:
+            letters.add("t")
+        used = [c for c in others if c in names or c in letters]
+        if not used and len(letters) == 1:
+            # the one variable, under another name: the column that always increases
+            numeric = [c for c in others if not isinstance(cols[c], _Text)]
+            rising = [c for c in numeric if len(cols[c]) > 1 and
+                      np.all(np.diff(cols[c][np.isfinite(cols[c])]) > 0)]
+            letter = next(iter(letters))
+            timeish = [c for c in rising if letter == "t" and re.search(
+                r"(?i)(^|[_\s(])(t|time|times?|secs?|seconds?|s|mins?|minutes?|h|hrs?|hours?|days?|"
+                r"ms|us|ns|years?)($|[_\s)])|time", aliases.get(c, c))]
+            if len(numeric) == 1:
+                used = numeric
+            elif len(rising) == 1:
+                used, time_guess = rising, rising[0]
+                why = "the only column that always increases"
+            elif len(timeish) == 1:
+                used, time_guess = timeish, timeish[0]
+                why = "of the columns that always increase, the one named like a time"
+            else:
+                pick = (timeish or rising or numeric or others)[0]
+                raise ValueError(
+                    f"the equation's variable is {letter}, and the data has no column {letter}; "
+                    f"columns besides {target}: {', '.join(others)}. Say which one it is, e.g. "
+                    f"columns={{'{letter}': '{aliases.get(pick, pick)}'}}; the others are then left out.")
+            time_letter = letter
+        if used:
+            left_out = [c for c in others if c not in used]
+            kept = [cols[c] for c in used if not isinstance(cols[c], _Text)]
+            numeric_out = [c for c in left_out if not isinstance(cols[c], _Text)]
+            if numeric_out and kept and len(kept) == len(used):
+                pts = np.column_stack(kept)
+                pts = pts[np.all(np.isfinite(pts), 1)]
+                if len(np.unique(pts, axis=0)) < len(pts):
+                    # without them, points repeat (the same t more than once): u depends on them
+                    names_out = ", ".join(repr(aliases.get(c, c)) for c in numeric_out)
+                    names_in = ", ".join(repr(aliases.get(c, c)) for c in used)
+                    raise ValueError(
+                        f"column(s) {names_out} are not in the equation '{equation}', and without "
+                        f"them the same {names_in} value appears more than once, so {target} "
+                        f"seems to depend on them. If it does, the equation must say how; "
+                        "otherwise remove them from the data")
+            cols = {c: v for c, v in cols.items() if c not in left_out}
+    for c in cols:
+        if isinstance(cols[c], _Text):
+            raise ValueError(str(cols[c]))
     indep = [c for c in cols if c != target]
     if len(indep) == 1 and len(indep[0]) > 1 and indep[0] not in aliases.values() and equation:
         letter = None
@@ -977,7 +1112,7 @@ def _load_data(data, target: str, columns: dict | None = None, equation: str = "
     if keep.sum() < MIN_POINTS:
         raise ValueError(f"need at least {MIN_POINTS} data points with every value present; "
                          f"got {int(keep.sum())}")
-    return indep, X[keep], y[keep], dropped, aliases, guessed
+    return indep, X[keep], y[keep], dropped, aliases, guessed, left_out, (time_guess, why, time_letter)
 
 
 def _tcol(indep, time=None):
@@ -1079,19 +1214,29 @@ def _n_folds(cv, split, n):
     return k
 
 
-def _as_points(at, indep, with_extra=False):
+def _as_points(at, indep, with_extra=False, aliases=None):
     """predict_at as an (n, len(indep)) array, from an array, dict, DataFrame or CSV path.
-    with_extra: also return the names of columns that are not variables (ignored)."""
+    A column may carry the equation's name or the data's (aliases: equation name -> data
+    column). with_extra: also return the names of columns that are not variables (ignored)."""
     extra = []
     if isinstance(at, (str, Path)):
         at = _read_csv(at)
     if hasattr(at, "columns") or isinstance(at, dict):
+        cols = list(at.columns) if hasattr(at, "columns") else list(at)
+        ren = {v: (aliases or {}).get(v) for v in indep
+               if v not in cols and (aliases or {}).get(v) in cols}
+        if ren:
+            at = {**{c: at[c] for c in cols}, **{v: at[o] for v, o in ren.items()}}
+        for v in indep:
+            if v in at and isinstance(at[v], _Text):
+                raise ValueError(f"predict_at: {at[v]}")
         missing = [v for v in indep if v not in at]
         if missing:
             raise ValueError(f"predict_at has no column {', '.join(missing)} "
                              f"(it needs the data's variables: {', '.join(indep)})")
         a = np.column_stack([np.asarray(at[v], float) for v in indep])
-        extra = [str(c) for c in (at.columns if hasattr(at, "columns") else at) if c not in indep]
+        extra = [str(c) for c in (at.columns if hasattr(at, "columns") else at)
+                 if c not in indep and c not in ren.values()]
     else:
         a = np.asarray(at, float)
         a = a.reshape(-1, 1) if a.ndim == 1 and len(indep) == 1 else np.atleast_2d(a)
@@ -1331,7 +1476,8 @@ def fit(equation: str, data, target: str = "u", known: dict | None = None,
     if unknown_cfg:
         raise ValueError(f"config names unknown model(s) {', '.join(map(repr, unknown_cfg))}; "
                          f"models: {', '.join(MODELS)}")
-    indep, X, y, dropped, aliases, guessed = _load_data(data, target, columns, equation)
+    indep, X, y, dropped, aliases, guessed, left_out, (time_guess, why, time_letter) = _load_data(
+        data, target, columns, equation)
     if guessed:
         target = guessed
     if len(indep) > 1 and re.search(rf"\b{re.escape(target)}'", equation):
@@ -1354,6 +1500,15 @@ def fit(equation: str, data, target: str = "u", known: dict | None = None,
     if guessed:
         notes.append(f"read '{guessed}' as the measured column (target), the one the equation "
                      "differentiates.")
+    if time_guess:
+        shown = aliases.get(indep[0], time_guess) if len(indep) == 1 else time_guess
+        notes.append(f"read '{shown}' as the equation's variable {time_letter} ({why}); to "
+                     f"choose another, pass columns={{'{time_letter}': ...}}.")
+    aliases = {k: v for k, v in aliases.items() if k in indep or k == target}
+    if left_out:
+        notes.append(f"left out column{'s' if len(left_out) > 1 else ''} "
+                     f"{', '.join(map(repr, left_out))}: not in the equation. If {target} depends "
+                     f"on {'them' if len(left_out) > 1 else 'it'}, the equation must say how.")
     if aliases:
         notes.append("your columns, as the equation names them: " +
                      ", ".join(f"{new} = {old}" for new, old in aliases.items()) + ".")
@@ -1378,7 +1533,7 @@ def fit(equation: str, data, target: str = "u", known: dict | None = None,
     if predict_at is None:
         where = X
     else:
-        pts, extra = _as_points(predict_at, indep, with_extra=True)
+        pts, extra = _as_points(predict_at, indep, with_extra=True, aliases=aliases)
         if extra:
             notes.append(f"predict_at column(s) {', '.join(extra)} ignored: only the variables "
                          f"{', '.join(indep)} are locations")

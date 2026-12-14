@@ -94,9 +94,13 @@ def test_b06_no_variable_column_stops():                                  # STOP
     stops("variable", fit, {"u": decay()[1]})
 
 
-def test_b07_extra_column_not_in_the_equation_stops():                    # STOP
+def test_b07_extra_column_not_in_the_equation_is_left_out_and_said():     # OK, SAID
+    """Since 1.3.x a column the equation does not use is left out, never silently: the table
+    names it (it stopped the fit before)."""
     t, u = decay()
-    stops("notes", fit, {"t": t, "notes": np.arange(len(t)), "u": u})
+    r = fit({"t": t, "notes": np.arange(len(t)), "u": u})
+    assert abs(r.constants["k"][0] - 0.7) < 0.02
+    assert "left out column 'notes': not in the equation" in r.table()
 
 
 def test_b08_constant_data_does_not_crash():                              # OK or STOP in words

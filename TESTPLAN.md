@@ -1914,3 +1914,41 @@ Rules, the verdict and the two number fixes have unit tests only.
 - Score and noise-floor rule unchanged. The tie rule is unchanged but now judged without
   the yardsticks. Full suite against the built 1.3.0 wheel in a clean Python 3.12 venv
   (torch 2.15.0+cpu, pandas installed): 341 passed.
+
+## 1.3.1 (2026-12-14): the items the 1.3.0 reviews left open
+
+No change to any score, fit, warning or check. These change what equationnet accepts and
+what it says. Unit tests only, no bar.
+
+- **Columns the equation does not use** are left out, with a note naming them, instead of
+  stopping the fit. This includes text columns such as an id or a label. Two cases still
+  stop. A text column the equation uses stops, with the column named. A numeric column
+  stops if leaving it out would make the same point appear more than once (a grid in x
+  and t written as `u_t = -k*u`), since `u` then seems to depend on it; 1.3.0 stopped
+  here too. The writing preflight found that the first version of this change left such
+  a column out and then reported "no sign your equation is wrong"; the stop was added
+  before release, with a test. tests/test_inputs.py test_b07 was changed: it expected an
+  unused column to stop the fit.
+- **No column with the variable's name** (equation in one variable, several columns
+  besides `u`, none used by name). The only numeric column is read as the variable.
+  Failing that, the only column that always increases is. Failing that, of several that
+  always increase, the one named like a time (`time_s`, `t_ms` and the like). The table
+  says how each column was read; in the last two cases the note also gives the reason and
+  how to choose another. When none of these picks one column, the message lists the
+  columns and says how to pick one. No column is guessed silently.
+- **Learned unknown function**: for equations with `f(u)`, the summary shows the learned
+  function over the range of `u` in the data. It is a cubic formula from the classical
+  fit, or values at five points from other models. `result.learned()` returns it on a
+  grid and `--learned FILE` writes it. Test: logistic growth `u_t = f(u)` with true
+  f(25) = 10; the learned value is within 1 of it.
+- **`predict_at`** accepts the data's own column names, as `columns=` does.
+- **Command line**: options may come before the equation and the data file.
+  `--predict-at` takes numbers (`7` or `7,8,9`) and prints a prediction at each.
+  `--out` naming an existing file stops before the fit.
+- Recorded examples rerun on 1.3.1. examples/coffee_output.txt: unchanged except times
+  and the fourth digit of the neural network's error. examples/spring_output.txt: the
+  same, and one blank line fewer (the 1.3.0 record had an extra one).
+- Full dev suite after all fixes: 333 passed, 3 skipped; 12 tests in tests/test_inputs.py
+  failed with MemoryError while the machine ran short of memory, and that file rerun alone
+  passed (183 passed, 1 skipped). Full suite against the built 1.3.1 wheel in a clean
+  Python 3.12 venv (torch 2.15.0+cpu, pandas installed): 348 passed.
