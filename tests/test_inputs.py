@@ -132,9 +132,15 @@ def test_b12_negative_and_huge_times_work():                              # OK
 
 
 @pytest.mark.parametrize("name", ["sin", "pi", "exp"])
-def test_b13_column_named_like_a_math_name_stops(name):                   # STOP
+def test_b13_column_named_like_a_math_name_is_read_as_t(name):            # OK, SAID
+    """The only variable column is read as the equation's t (first-time-user reviews, 2026-12-13), so its
+    name never enters the equation or a script; the table says how it was read."""
     t, u = decay()
-    stops(name, fit, {name: t, "u": u}, eq=f"u_{name} = -k*u" if len(name) == 1 else "u_t = -k*u")
+    r = fit({name: t, "u": u}, eq="u_t = -k*u")
+    assert abs(r.constants["k"][0] - 0.7) < 0.02
+    assert f"t = {name}." in r.table()
+    base = fit({"t": t, "u": u}, eq="u_t = -k*u")          # the scripts are the same as for t
+    assert all(c.script == base.candidates[k].script for k, c in r.candidates.items())
 
 
 def test_b13b_column_named_E_or_I_works():                                # OK (sympy constants)
@@ -324,9 +330,19 @@ def test_e01c_very_long_equation_is_fast():                               # STOP
 
 
 @pytest.mark.parametrize("name", ['t"', "my var", "1t", 't"""', "t;import os", "é"])
-def test_e02_column_names_cannot_inject(tmp_path, name):                  # STOP naming the column
+def test_e02_column_names_cannot_inject(tmp_path, name):                  # STOP, or read as t
+    """A name that is not a valid name either stops, naming the column, or (as the only
+    variable column) is read as t and never reaches the equation or a script."""
     text = clean_csv().replace("t,u", f"{name},u", 1)
-    stops(name.strip(), fit, csv_file(tmp_path, text), eq="u_t = -k*u")
+    try:
+        r = fit(csv_file(tmp_path, text), eq="u_t = -k*u")
+    except Exception as exc:
+        assert name.strip().lower() in str(exc).lower(), str(exc)
+        return
+    assert r.equation.indep == ["t"] and "t = " in r.table()
+    base = fit(csv_file(tmp_path, clean_csv(), name="base.csv"), eq="u_t = -k*u")
+    for k, c in r.candidates.items():                      # the raw name reached no script
+        assert c.script == base.candidates[k].script
 
 
 @pytest.mark.parametrize("target", ['u"', "u u", "u;x"])

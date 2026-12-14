@@ -1,2 +1,5 @@
 * text=auto eol=lf
 *.jsonl text eol=lf
+# internal records, not published (they contain local paths)
+research/usability-2026-12-13 export-ignore
+research/only-real-answers/round1 export-ignore

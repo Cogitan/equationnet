@@ -1873,3 +1873,44 @@ noise, where its BIC gain is 46 to 168. These are expected values. Single noisy 
 around them, so with few held-out points the line can fire below 1.5x expected, and can
 miss above it. The README's limits now say the line is a size check, not a significance
 test. No code change.
+
+## 1.3.0 (2026-12-14): leftover-shape check, yardsticks, rules, ease of use
+
+The yardsticks and the leftover-shape check were each tested against a bar committed
+before they were run on their seeds; the records ship in `research/only-real-answers/`.
+Rules, the verdict and the two number fixes have unit tests only.
+
+- **Yardsticks** (`p1/`, PREREG-P1.md with amendment A1, RESULTS-P1.md). Before the
+  change, the PINN or the physics polynomial was returned in 7 to 14 of every 66
+  simulated datasets, with constants read off a curve that does not solve the equation.
+  The first frozen version (removing them) failed two bars at 50 points. Amendment A1
+  (yardsticks) was written after that result and passed on its own fresh seeds,
+  6001-6003. Its test-suite bar passed after one test was updated for the intended change.
+  As yardsticks: no loose curve returned, the same warnings as before, and the classical
+  fit returned on every right equation.
+- **Leftover-shape check** (`round2/`, PREREG-R2.md, RESULTS-R2.md, BUILD-CHECK.md).
+  Residual ratio with a 9,999-shuffle permutation null at alpha 0.01, at 50 and 150
+  points. The bar was committed before the check ran on any seed; seeds 3001-3003 and
+  4001-4003 had been used by earlier checks with the same fit, 7001-7003 had not.
+  Right equations warned in 0 of 108; wrong equations caught 25, 25 and 24 of 30. At the
+  default holdout on new seeds 8001-8003: 0 of 36 and 26 of 30 (PASS).
+  Rerun on the 1.3.0 code (after the number fixes), same seeds: all 66 results identical.
+  Lag-one correlated noise of 0.2 at 150 points, 2% held out: 2 of 3 noise draws flagged
+  all six right equations (12 of 18 fits). Reported, not barred; stated in the README and
+  in the warning.
+- **Rules**: signs and ranges built into the classical fit by reparametrization (`exp`,
+  a squashed curve), so every returned value obeys the rule. Tests in tests/test_fit.py.
+- **Ease of use**: four simulated first-time-user reviews by AI agents (command line,
+  Python API, error messages over 212 inputs, reading the output). These were separate
+  agent sessions of the same model family that drafted the code. A fifth session
+  rechecked every finding against the fixed code. The reports are kept internally
+  because they contain local paths. The changes are listed in the README's Status, with
+  tests in tests/test_ease.py.
+- **Number fixes** found by those reviews. Standard errors are now computed on a Jacobian
+  with unit-norm columns. Before, a constant of size 1e-12 next to one of size 20 made
+  another constant read "not determined" and the errors of the rest about 3.5x too
+  small. The ODE solver's absolute tolerance now scales with the starting state. Before,
+  data of size 1e-9 fitted worse than the same data at size 1 and raised false warnings.
+- Score and noise-floor rule unchanged. The tie rule is unchanged but now judged without
+  the yardsticks. Full suite against the built 1.3.0 wheel in a clean Python 3.12 venv
+  (torch 2.15.0+cpu, pandas installed): 341 passed.

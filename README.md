@@ -30,34 +30,86 @@ import equationnet as en
 
 data = en.example_data("spring")     # the shipped example CSV (columns t, u); or your own file
 result = en.fit("u_tt + c*u_t + k*u = 0", data)
-print(result.table())                # in a notebook, just `result`
+print(result)                        # the verdict, then the table; in a notebook, just `result`
+result.constants                     # {"c": (0.324, 0.015), "k": (4.029, 0.043)} (rounded): value, standard error
 result.best.predict([12, 14])        # predictions at t = 12 and 14
 result.best.save("best_model.py")    # a standalone script: numpy + scipy/torch only
 ```
 
 ```
+verdict:   no sign your equation is wrong: the classical fit is within the noise of the lowest held-out error; the leftover-shape check did not run (40 points; it needs at least 50).
+           Not proof it is complete: a small missing term can hide in the noise, and a constant you know from elsewhere is the best cross-check.
+           Against no equation: the data cannot tell whether it helps (tied with Smoothing spline (data only) on the held-out points).
+constants: c=0.324+-0.015, k=4.029+-0.043  [+- is one standard error, if the equation is exactly right]
+returned:  Equation fit (classical) (result.best): tied with the lowest error and the one the equation constrains most.
+
 equation: u_tt + c*u_t + k*u = 0
           target u(t); fit c, k
 split: random, 32 points to train, 8 held out
 
 rank model                              held-out error    time   fitted
 -----------------------------------------------------------------------
-1  = Smoothing spline (data only)              0.05551    0.7s   -
-2  = PINN (neural network + equation)           0.0571    2.7s   c=0.3257, k=4.043
-3  = Polynomial + equation                     0.05727    4.5s   c=0.3261, k=4.038
-4  = Equation fit (classical)                  0.05754   11.6s   c=0.324+-0.015, k=4.029+-0.043
+1  = Smoothing spline (data only)              0.05551    0.4s   -
+2  y PINN (neural network + equation)           0.0571    2.9s   yardstick, not an answer
+3  y Polynomial + equation                     0.05727    2.8s   yardstick, not an answer
+4  = Equation fit (classical)                  0.05754   12.4s   c=0.324+-0.015, k=4.029+-0.043
 5  = Polynomial (data only)                    0.05869    0.0s   -
-6    Neural network (data only)                 0.2913    1.5s   -
+6    Neural network (data only)                 0.2913    1.7s   -
 
 best: Equation fit (classical). Held-out error is the RMS error on data the models never saw.
-=     5 models are within the noise of the lowest error on these 8 held-out points, so the data cannot tell them apart.
+=     3 models are within the noise of the lowest error on these 8 held-out points, so the data cannot tell them apart.
       The one the equation constrains most is returned; pick="lowest" would return Smoothing spline (data only).
+y     PINN (neural network + equation) and Polynomial + equation: yardsticks, never returned. The equation is only a training penalty there, so the curve need not solve it; only the classical fit's curve is a solution of your equation. Shown to compare, and used in the incomplete check.
+leftover shape: not run: 40 points; it needs at least 50.
 +-: one standard error, if the equation is exactly right (a wrong or approximate equation can be off by more).
 ```
 
 (The example, also `examples/spring.csv` in the repository: 40 noisy points of a damped spring, true c = 0.3, k = 4,
-noise standard deviation 0.05. Recorded in `bench/stages/stage_d_results.json`;
-`fit` also prints one progress line per model first. Times vary from run to run.)
+noise standard deviation 0.05. The full output is recorded in `examples/spring_output.txt`
+(the held-out errors match the earlier record, `bench/stages/stage_d_results.json`);
+`fit` also prints one progress line per model first. Times vary from run to run, and so does
+the neural network's error a little.)
+
+### Your own data
+
+Use your CSV's own column names; tell equationnet which column the equation's `u` is.
+`examples/coffee.csv` is a simulated cooling curve (Newton's law, room temperature 21.5,
+k = 0.0011 per second, 0.2 degree noise; `examples/make_coffee.py`):
+
+```python
+result = en.fit("u' = -k*(u - Ta)", "examples/coffee.csv", columns={"u": "temp_C"})   # header: time_s,temp_C
+result.constants      # the classical fit's constants: {"Ta": (21.61, 0.07), "k": (0.001104, 4.6e-06)} (rounded)
+result.checks()       # which equation checks ran, and what each found
+result.residuals()    # data minus the classical fit, in order of time: plot "leftover" against "t"
+```
+
+or, in the terminal:
+
+```
+equationnet fit "u' = -k*(u - Ta)" examples/coffee.csv --columns u=temp_C --residuals leftover.csv
+```
+
+(Output recorded in `examples/coffee_output.txt`.)
+
+With one time column, `u'` reads it as `t` whatever it is called, and `temp_C' = ...` works
+too (the equation names the measured column). Units in the header, as in `t (s)`, are read
+as the name before them. The table says how it read each of these. Write every
+multiplication (`k*u`, not `ku`); `du/dt`, `d2u/dt2`, `e^x` and `Exp(x)` are read as `u_t`,
+`u_tt`, `exp(x)` and `exp(x)`, and the table says so.
+
+### Reading the output
+
+- `verdict:` first, does the equation fit your data? "Looks incomplete" means one or both
+  of the two checks below fired. "No sign your equation is wrong" means neither fired, and
+  it says which ran: that is not proof. "Not checked" means neither check could run (too
+  few points, say), and "your equation itself was not checked" means the classical fit did
+  not run. Then, does it beat no equation (a data-only model)?
+- `constants:` the classical fit's constants with one standard error, and a tag saying when
+  not to trust them (the equation looks incomplete, or a constant is not pinned down).
+- `returned:` the model `result.best` gives you, and why.
+- The table ranks the models by held-out error: the RMS error, in your measured column's
+  units, on points no model trained on; lower is better. `=` marks models the data cannot
+  tell apart, `y` a yardstick (shown, never returned), `+-` one standard error.
 
 When the data cannot pin a constant down, a line says so. For example, on five of
 the six points of NIST's biochemical oxygen demand data (`u_t = k*(L - u)`, random
@@ -96,6 +148,42 @@ before the run:
 - With five wrong ones (a missing term or the wrong shape), it warned in 19 of 30 fits at
   150 points with 1% noise, and in 6 of 30 fits at 50 points with 5% noise.
 
+A second check needs no noise level: it looks at the shape of the leftover error, not its
+size. The classical fit's residuals (data minus its curve, on all points, in order of the
+variable) are compared with their own point-to-point jumps:
+`R = mean(res^2) / (0.5 * mean(diff(res)^2))`. Independent noise jumps randomly between
+neighbors, so R is about 1. A missing term leaves a smooth trend in the residuals,
+neighbors are alike, and R is large. The residuals are shuffled 9,999 times (fewer above
+5,000 points), with a fixed seed so the same data always give the same answer. That shows
+how large R gets for shapeless residuals of exactly that size. When fewer than 1% of the
+shuffles reach the real R, the line
+"equation may be incomplete: the classical fit's leftover error ... has a shape that
+independent noise does not" appears. Otherwise the table shows
+`leftover shape: residual ratio ..., p = ...`, or why it was not run. The numbers are in
+`Result.shape`; the warning is also in `Result.equation_notes()` and `Result.shape_notes()`.
+
+It was validated on the same simulated ODEs at 50 and 150 points with independent
+Gaussian noise (`research/only-real-answers/round2/`, PREREG-R2.md and RESULTS-R2.md). The
+bars were committed before this check was run on any of the seeds. Seeds 3001-3003 and
+4001-4003 had been used by earlier checks with the same fit; 7001-7003 had not.
+- Right equations: warned in 0 of 108 fits (three seed sets, two sizes).
+- Wrong equations: warned in 25, 25 and 24 of 30 per seed set (all 15 at 150 points
+  with 1% noise; 9 or 10 of 15 at 50 points with 5% noise). On the first seed set
+  (3001-3003) the 1.5x line warned on 18 of the same 30 datasets (counting a warning on
+  either split), and a check against a noise level estimated from the data caught 15.
+- Checked again at the default holdout on seeds never used before, 8001-8003
+  (`BUILD-CHECK.md` there): 0 of 36 right-equation fits warned, 26 of 30 wrong ones.
+  Rerun on the 1.3.0 code, same seeds: all 66 results identical.
+
+**It cannot tell a missing term from correlated noise.** If each noise value leans toward
+the one before (a filtered or oversampled signal, slow drift), neighboring residuals are
+alike even when the equation is right. With a lag-one correlation of 0.2 it warned in 2 of
+3 noise draws at 150 points (all six right equations each time, 12 of 18 fits) and in none
+at 50 points. That was tested with 2% of the points held out, not the default. The warning
+says so. Plot
+the residuals against the variable: a smooth trend is a missing term, a fine ripple is
+likely correlated noise.
+
 No line does not mean the equation is complete. With little or noisy data, a missing
 term hides in the noise. Linear drag typed for quadratic drag was caught in only 1 of 6
 fits at 150 points; in the others the classical fit lost by less than 1.5x or was tied
@@ -128,6 +216,19 @@ equation-based networks, and lets held-out data rank them.
 
 When a model cannot handle an equation, the table says why in words.
 
+**Only the classical fit's curve solves your equation.** The PINN and the physics
+polynomial hold it only as a training penalty, so their curves can bend away from
+it. Where the classical fit applies (one variable, no unknown function), they are
+**yardsticks**: scored and shown (marked `y`, constants hidden), never returned and
+never used for the constant warnings. They still count in the "equation may be
+incomplete" check, where a curve that bends away from the equation and fits better
+is evidence that the equation misses something. Before this change one of them was
+returned in 7 to 14 of every 66 simulated datasets (four runs), mostly on wrong
+equations. The exact solution with its own constants fit the held-out points worse
+than its curve did: by a median of 1.08 to 1.27 times, and 1.24 to 1.41 times on
+the wrong equations (research/only-real-answers/p1/RESULTS-P1.md). For PDEs and
+equations with an unknown function they can still be returned, as before.
+
 ## Writing equations
 
 | you type | meaning |
@@ -154,6 +255,7 @@ other than the target are the variables, in order.
 en.fit(equation, data,
        target="u",               # target column
        known={"k": 4.0},         # constants you already know
+       rules={"c": ">0", "L": (1, 10)},   # signs and ranges you know (classical fit)
        models=["equation_fit", "pinn"],   # default: all; can include your own (below)
        split="random",           # or "forecast": hold out the end in time
        holdout=0.2, seed=0,
@@ -168,6 +270,13 @@ enforce the equation over the range spanned by the data and those locations
 (never their values, which you don't have). The classical ODE fit tries to start
 its solve at the earliest of these locations and the data, so that predictions there
 run forwards (see "Limits in this version" for when it cannot).
+
+`rules` states a sign (`">0"`, `"<0"`) or a range (`(lo, hi)`) for a constant.
+It is built into the classical fit, never a penalty. The fit works on an
+unrestricted number and rebuilds the constant from it (`exp` for a sign, a squashed
+curve for a range), so every value it can return obeys the rule. When a
+constant ends at the edge of a stated range, the table says so. Equations in one
+variable only, so far.
 
 `config` sets per-model options: `steps` and `lbfgs` for `pinn`, `poly_physics`
 and `nn`; `collocation` for `pinn` and `poly_physics`; `degree` for
@@ -257,8 +366,9 @@ NaN) gets a `failed:` line in the table, and the other models still run.
   several): 2.45 times their RMS on 5 points, 1.39 times on 24. If none of the data-only models
   ran, this second test is off (models of your own: see "Your own model"). Among
   the tied models, the one the equation constrains most is returned: the classical
-  fit, then the physics polynomial, then the PINN, then the data-only models, then
-  models of your own. The table says when this happened and what `pick="lowest"`
+  fit, then the physics polynomial, then the PINN (where they are not yardsticks),
+  then the data-only models, then models of your own. Yardsticks are left out of
+  the tie. The table says when this happened and what `pick="lowest"`
   would return.
   - Applying the cap when a built-in model is lowest is new in 1.1 (1.0.0 applied
     it only when a model of yours was lowest). When all the data-only models fit
@@ -327,12 +437,20 @@ its numbers can differ slightly from the table's.
   flagged too, however small its standard error. Read those lines before trusting
   a constant.
 - The "equation may be incomplete" line compares the classical fit with the lowest
-  model. It is silent when it cannot tell: fewer than 3 held-out points, a gap under
+  model, yardsticks included. It is silent when it cannot tell: fewer than 3 held-out points, a gap under
   1.5x, a tie, or a classical fit that failed, does not apply, or was left out of
   `models`. Its silence is no
   proof the equation is complete. It was tested on simulated one-variable ODEs with
   the default models and one held-out split.
-- That line is a size check, not a significance test. On average it fires only when the
+- The leftover-shape check runs on equations in one variable without an unknown
+  function, with at least 50 points and no repeated values of the variable. It checks the
+  classical fit's best constants, not every possible set: a fit stuck at poor constants
+  also leaves a shaped residual, and the warning names that cause too. A misfit well below
+  the noise on few points passes it: linear drag typed for quadratic drag, 50 points, 5%
+  noise, was caught in 0 of 12 fits. It was tested at 50 and 150 points on simulated
+  ODEs with independent Gaussian noise only. Its silence is no proof the equation is
+  complete either.
+- The 1.5x line is a size check, not a significance test. On average it fires only when the
   classical fit's misfit is at least about 1.1 times the noise RMS, however many points
   there are. With many points, a misfit well below the noise can still be statistically
   clear. A model comparison such as BIC (one exponential against two, say) detects it,
@@ -384,6 +502,9 @@ its numbers can differ slightly from the table's.
   table says so. If the start cannot be moved at all, the table says that the
   predictions before the first training point are solved backwards.
 - Unknown functions take one argument. Classical fits treat them as cubics.
+- For PDEs and equations with an unknown function, the PINN and the physics
+  polynomial can still be returned, and their curves need not solve the equation
+  exactly (the equation is a training penalty for them).
 - No Gaussian process among the built-in models (you can pass one as your own
   model).
 - Parsing uses SymPy, which evaluates text. equationnet refuses any character an
@@ -507,6 +628,27 @@ can see.
 
 ## Status
 
+1.3.0: three changes to what equationnet tells you, and ease of use.
+- The leftover-shape check (see above): `Result.shape`, `Result.shape_notes()`, a
+  `leftover shape:` line in the table, and its warning in `Result.equation_notes()`.
+- Yardsticks: where the classical fit applies, the PINN and the physics polynomial are
+  scored and shown (marked `y`) but never returned, so `result.best` can differ from 1.2
+  on the same data. PDEs and equations with an unknown function are unchanged.
+- `rules=` for signs and ranges of constants, built into the classical fit.
+- Ease of use (four simulated first-time-user reviews by AI agents): a verdict above the table
+  (`Result.summary()`, also what `print(result)` and the command line show),
+  `Result.constants`, `Result.checks()`, `Result.residuals()` (`--residuals FILE`),
+  `columns=` (`--columns`), the measured column found from the equation, units in
+  headers, `du/dt`, `e^x` and `Exp(x)` read and said, notes for `ku` and `k(u - a)`,
+  `predict` on a pandas Series of values, NaN in and NaN out for any input, a warning when a data-only
+  model predicts outside the data, plain messages for spreadsheets, files with no header,
+  bare arrays and mixed-up command lines.
+- Two number fixes: standard errors no longer break when constants differ in size by many
+  orders of magnitude, and the ODE fit's solver tolerance scales with the data (data of
+  size 1e-9 fitted worse and raised false warnings).
+The table keeps its columns; it gains the `y` marker and the `leftover shape:` line.
+`print(result)`, the notebook view and the command line now show the verdict above the
+table (in 1.1.2 to 1.2.1 they showed the table alone); `result.table()` is unchanged.
 1.2.1: documentation only: the limit above (the "equation may be incomplete" line is a
 size check, not a significance test).
 1.2.0: an "equation may be incomplete" line when the classical fit is beaten on

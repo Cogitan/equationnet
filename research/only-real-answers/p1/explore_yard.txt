@@ -1,0 +1,19 @@
+val_150_1pct.jsonl right: classical 36 /36, FA 0 | incomplete caught 18 /30 | loose returned 0 | picks differ from drop 1
+val_50_5pct.jsonl right: classical 35 /36, FA 1 | incomplete caught 15 /30 | loose returned 0 | picks differ from drop 3
+   right-eq oddity: T1 forecast 5001 best spline warn True tied ['spline']
+real.jsonl yeast u_t = r*u*(1 - u/K) random today equation_fit yard equation_fit warn False
+real.jsonl yeast u_t = r*u*(1 - u/K) forecast today equation_fit yard equation_fit warn False
+real.jsonl coffee u_t = -k*(u - A) random today equation_fit yard equation_fit warn False
+real.jsonl coffee u_t = -k*(u - A) forecast today equation_fit yard equation_fit warn False
+real.jsonl coffee u_t = -k*(u - 24) random today equation_fit yard equation_fit warn False
+real.jsonl coffee u_t = -k*(u - 24) forecast today equation_fit yard equation_fit warn False
+real.jsonl rlc_series u_tt + c*u_t + k*u = 0 random today equation_fit yard equation_fit warn False
+real.jsonl rlc_series u_tt + c*u_t + k*u = 0 forecast today equation_fit yard equation_fit warn False
+real.jsonl overdamped_pendulum u_tt + c*u_t + k*u = 0 random today equation_fit yard equation_fit warn False
+real.jsonl overdamped_pendulum u_tt + c*u_t + k*u = 0 forecast today equation_fit yard equation_fit warn False
+real.jsonl theophylline u_t = -k*u random today poly yard poly warn False
+real.jsonl theophylline u_t = -k*u forecast today pinn yard equation_fit warn False
+real.jsonl calf_dye u_t = -k*u random today nn yard nn warn True
+real.jsonl calf_dye u_t = -k*u forecast today nn yard nn warn True
+real.jsonl calf_dye u_t = -f(u) random today equation_fit yard equation_fit warn False
+real.jsonl calf_dye u_t = -f(u) forecast today pinn yard nn warn True

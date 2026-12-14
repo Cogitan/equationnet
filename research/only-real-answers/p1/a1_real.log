@@ -1,0 +1,16 @@
+yeast u_t = r*u*(1 - u/K) random equation_fit -> equation_fit
+yeast u_t = r*u*(1 - u/K) forecast equation_fit -> equation_fit
+coffee u_t = -k*(u - A) random equation_fit -> equation_fit
+coffee u_t = -k*(u - A) forecast equation_fit -> equation_fit
+coffee u_t = -k*(u - 24) random equation_fit -> equation_fit
+coffee u_t = -k*(u - 24) forecast equation_fit -> equation_fit
+rlc_series u_tt + c*u_t + k*u = 0 random equation_fit -> equation_fit
+rlc_series u_tt + c*u_t + k*u = 0 forecast equation_fit -> equation_fit
+overdamped_pendulum u_tt + c*u_t + k*u = 0 random equation_fit -> equation_fit
+overdamped_pendulum u_tt + c*u_t + k*u = 0 forecast equation_fit -> equation_fit
+theophylline u_t = -k*u random poly -> poly
+theophylline u_t = -k*u forecast pinn -> equation_fit
+calf_dye u_t = -k*u random nn -> nn
+calf_dye u_t = -k*u forecast nn -> nn
+calf_dye u_t = -f(u) random equation_fit -> equation_fit
+calf_dye u_t = -f(u) forecast pinn -> pinn

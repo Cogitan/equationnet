@@ -1,0 +1,17 @@
+.....................................s...........F
+================================== FAILURES ===================================
+________________ test_rules_say_which_models_they_do_not_limit ________________
+
+    def test_rules_say_which_models_they_do_not_limit():
+        t, u = oscillator(noise=0.01)
+        r = en.fit("u_tt + c*u_t + k*u = 0", {"t": t, "u": u}, models=["equation_fit", "pinn"],
+                   rules={"k": ">0"}, config={"pinn": FAST["pinn"]}, verbose=False)
+>       assert any("built into the classical fit only" in n and "PINN" in n for n in r.notes)
+E       assert False
+E        +  where False = any(<generator object test_rules_say_which_models_they_do_not_limit.<locals>.<genexpr> at 0x000001C36B258D40>)
+
+tests\test_fit.py:507: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_fit.py::test_rules_say_which_models_they_do_not_limit - ass...
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 48 passed, 1 skipped in 360.18s (0:06:00)

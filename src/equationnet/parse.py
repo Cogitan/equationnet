@@ -61,6 +61,7 @@ class Equation:
     params: list[str]                  # parameters still to fit
     known: dict[str, float] = field(default_factory=dict)
     ufuncs: list[UnknownFunction] = field(default_factory=list)
+    readings: list[str] = field(default_factory=list)   # how a variant of the notation was read
 
     @property
     def ufunc_names(self) -> list[str]:
@@ -128,6 +129,44 @@ def check_text(text: str) -> None:
     for m in re.finditer(r"[A-Za-z_]\w*", text):
         if m.group(0).startswith("_") or "__" in m.group(0):
             raise EquationError(f"'{m.group(0)}': names cannot start with '_' or contain '__'")
+
+
+_MATH_CAPS = {n.capitalize(): n for n in ("exp", "log", "ln", "sin", "cos", "tan", "sqrt", "sinh",
+                                            "cosh", "tanh", "abs")}
+_MATH_CAPS.update({n.upper(): n for n in ("exp", "log", "ln", "sin", "cos", "tan", "sqrt")})
+
+
+def normalize(text: str) -> tuple[str, list[str]]:
+    """Common notations read as equationnet's own, each said in words (input is never
+    silently reinterpreted): du/dt and d2u/dt2 as u_t and u_tt, u'(t) as u', e^(...) as
+    exp(...), Exp/LOG/... as exp/log/...."""
+    readings = []
+
+    def leibniz(m):
+        n1, name, var, n2 = m.group(1), m.group(2), m.group(3), m.group(4)
+        n = int(n1 or 1)
+        if n2 and int(n2) != n:
+            return m.group(0)
+        new = f"{name}_{var * n}"
+        readings.append(f"{m.group(0).strip()} as {new}")
+        return new
+    text = re.sub(r"\bd\s*\^?\s*([1-9])?\s*([A-Za-z]\w*)\s*/\s*d\s*([A-Za-z])\s*(?:\^?\s*([1-9]))?(?![\w(])",
+                  leibniz, text)
+
+    def call_primes(m):
+        readings.append(f"{m.group(0).strip()} as {m.group(1)}{m.group(2)}")
+        return m.group(1) + m.group(2)
+    text = re.sub(r"\b([A-Za-z]\w*)('+)\s*\(\s*[A-Za-z]\s*\)", call_primes, text)
+    if re.search(r"\be\s*(\^|\*\*)", text):
+        text = re.sub(r"\be\s*(\^|\*\*)", "exp(1)**", text)
+        readings.append("e^(...) as exp(...), with e Euler's number 2.718... (a constant of yours "
+                        "named e can be multiplied, e*(...), but not raised to a power)")
+
+    def caps(m):
+        readings.append(f"{m.group(1)}(...) as {_MATH_CAPS[m.group(1)]}(...)")
+        return _MATH_CAPS[m.group(1)] + "("
+    text = re.sub(r"\b(" + "|".join(_MATH_CAPS) + r")\s*\(", caps, text)
+    return text, readings
 
 
 def _syntax_hint(text: str, exc: Exception) -> str:
@@ -211,7 +250,7 @@ def parse_equation(text: str, target: str = "u", indep: list[str] | None = None,
             raise EquationError(f"the known value for '{k}' must be a number, not {v!r}") from None
     if text.count("=") != 1 or "==" in text:
         raise EquationError("write the equation with exactly one '=' sign, e.g. \"u_tt + k*u = 0\"")
-    src = text.strip()
+    src, readings = normalize(text.strip())
 
     # u'' -> u_<var><var> (only when there is one independent variable)
     primes = re.findall(rf"\b{re.escape(target)}('+)", src)
@@ -334,6 +373,21 @@ def parse_equation(text: str, target: str = "u", indep: list[str] | None = None,
     if not any(residual.has(sp.Symbol(d)) for d in derivs):
         raise EquationError(f"the derivatives of {target} cancel out; nothing left to fit")
 
+    greek = {"alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa",
+             "lambda", "mu", "nu", "xi", "omicron", "pi", "rho", "sigma", "tau", "upsilon", "phi",
+             "chi", "psi", "omega"}
+    for p in params:          # implicit multiplication is not read: say so where it is likely
+        if p.lower() in greek:
+            continue
+        for name in [target, *indep]:
+            if len(p) > len(name) and p.endswith(name) and re.fullmatch(r"[A-Za-z]\w*", p[:-len(name)]):
+                readings.append(f"'{p}' as one constant named {p}; if you mean {p[:-len(name)]} "
+                                f"times {name}, write {p[:-len(name)]}*{name}")
+                break
+    for u in ufuncs:
+        if u.name not in ("f", "g", "h", "F", "G", "H"):
+            readings.append(f"{u.name}({u.arg}) as an unknown function {u.name} that the data fill "
+                            f"in; to multiply, write {u.name}*({u.arg})")
     return Equation(text=text, target=target, indep=list(indep), residual=residual,
                     derivs=dict(sorted(derivs.items(), key=lambda kv: (len(kv[1]), kv[0]))),
-                    params=params, known=known, ufuncs=ufuncs)
+                    params=params, known=known, ufuncs=ufuncs, readings=readings)

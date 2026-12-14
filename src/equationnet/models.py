@@ -5,11 +5,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Callable
 
+import numpy as np
+
 from . import templates as T
 from .codegen import explicit_function, residual_function
 from .parse import Equation, EquationError
 
-VERSION = "1.2.1"
+VERSION = "1.3.0"
 
 
 class NotApplicable(Exception):
@@ -54,7 +56,12 @@ def _body_equation_fit(eq: Equation, cfg: dict) -> str:
                 raise NotApplicable("uses derivatives this solver does not track")
             args = [t, eq.target] + [f"{eq.target}_{t * k}" for k in range(1, order)]
             fn = explicit_function(eq, "highest", f"{eq.target}_{t * order}", args)
-            return T.EQUATION_FIT_ODE.replace("<<ORDER>>", str(order)).replace("<<EXPLICIT_FN>>", fn)
+            rules = cfg.get("rules") or {}
+            return (T.EQUATION_FIT_ODE.replace("<<ORDER>>", str(order)).replace("<<EXPLICIT_FN>>", fn)
+                    .replace("<<RULES>>", repr(check_rules(rules, eq))))
+        if cfg.get("rules"):
+            raise NotApplicable("rules (signs and ranges) are built into the classical fit for "
+                                "equations in one variable only, so far")
         if len(eq.indep) == 2:
             tv = _time_var(eq)
             xv = [v for v in eq.indep if v != tv][0]
@@ -69,6 +76,38 @@ def _body_equation_fit(eq: Equation, cfg: dict) -> str:
         raise NotApplicable("the classical solver handles one variable, or one space variable plus time")
     except EquationError as exc:
         raise NotApplicable(str(exc)) from None
+
+
+def check_rules(rules, eq: Equation) -> dict:
+    """Signs and ranges for constants, checked and written in one form:
+    {"k": ">0", "c": "<0", "L": (1.0, 10.0)}. Anything else is an error, never ignored."""
+    if not rules:
+        return {}
+    if not isinstance(rules, dict):
+        raise ValueError('rules must be a dict, e.g. rules={"k": ">0", "L": (1, 10)}')
+    out = {}
+    for name, r in rules.items():
+        if name in eq.known:
+            raise ValueError(f"rules gives a rule for {name}, which known= already fixes to "
+                             f"{eq.known[name]:g}; remove one of them")
+        if name not in eq.params:
+            consts = ", ".join(eq.params) or "none"
+            raise ValueError(f"rules names {name!r}, which is not an unknown constant of the "
+                             f"equation (its unknown constants: {consts})")
+        if isinstance(r, str) and r.replace(" ", "") in (">0", "<0"):
+            out[name] = r.replace(" ", "")
+            continue
+        if isinstance(r, (tuple, list)) and len(r) == 2:
+            try:
+                lo, hi = float(r[0]), float(r[1])
+            except (TypeError, ValueError):
+                lo = hi = float("nan")
+            if np.isfinite(lo) and np.isfinite(hi) and lo < hi:
+                out[name] = (lo, hi)
+                continue
+        raise ValueError(f'the rule for {name} is {r!r}; a rule is ">0", "<0", or a range '
+                         '(low, high) with low < high, e.g. (1, 10)')
+    return out
 
 
 # ---- physics-informed -----------------------------------------------------

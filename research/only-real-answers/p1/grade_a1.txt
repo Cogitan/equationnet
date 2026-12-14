@@ -1,0 +1,17 @@
+== a1_150_1pct.jsonl (n=150, 66 datasets)
+  A1-S1 right eqs: classical 36/36 (today 36); incomplete note 0/36 (today 0) -> PASS
+  A1-S2 incomplete eqs: note 18/30 (today 18) -> PASS
+  A1-S3 yardstick returned: 0 (today a loose curve was returned in 11) -> PASS
+  where today returned a loose curve: now {'poly': 3, 'equation_fit': 8}; held-out error ratio median 1.10, max 1.73
+  picks changed where today was not a loose curve: 0
+== a1_50_5pct.jsonl (n=50, 66 datasets)
+  A1-S1 right eqs: classical 36/36 (today 35); incomplete note 0/36 (today 0) -> PASS
+  A1-S2 incomplete eqs: note 8/30 (today 8) -> PASS
+  A1-S3 yardstick returned: 0 (today a loose curve was returned in 7) -> PASS
+  where today returned a loose curve: now {'equation_fit': 4, 'poly': 3}; held-out error ratio median 1.36, max 2.38
+  picks changed where today was not a loose curve: 0
+A1-S4 real data: constant warnings equal today's in 16/16 -> PASS
+   theophylline u_t = -k*u forecast: pick pinn -> equation_fit, flagged [] -> [], warn False -> False
+A1-S5 test suite: 1 failed, 48 passed, 1 skipped in 360.18s (0:06:00) -> FAIL
+
+A1: SHIPS (S1-S3 pass) | S4 PASS | S5 FAIL

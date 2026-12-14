@@ -1,0 +1,37 @@
+D-a: loose exact solution trains <0.98x classical in 0 of 132 fresh datasets (WALL if >= 7)
+  real yeast        u_t = r*u*(1 - u/K)        random   pick equation_fit->equation_fit/equation_fit  flagged today [] wall [] drop []
+  real yeast        u_t = r*u*(1 - u/K)        forecast pick equation_fit->equation_fit/equation_fit  flagged today [] wall [] drop []
+  real coffee       u_t = -k*(u - A)           random   pick equation_fit->equation_fit/equation_fit  flagged today [] wall [] drop []
+  real coffee       u_t = -k*(u - A)           forecast pick equation_fit->equation_fit/equation_fit  flagged today ['A'] wall ['A'] drop ['A']
+  real coffee       u_t = -k*(u - 24)          random   pick equation_fit->equation_fit/equation_fit  flagged today [] wall [] drop []
+  real coffee       u_t = -k*(u - 24)          forecast pick equation_fit->equation_fit/equation_fit  flagged today [] wall [] drop []
+  real rlc_series   u_tt + c*u_t + k*u = 0     random   pick equation_fit->equation_fit/equation_fit  flagged today ['c', 'k'] wall ['c', 'k'] drop ['c', 'k']
+  real rlc_series   u_tt + c*u_t + k*u = 0     forecast pick equation_fit->equation_fit/equation_fit  flagged today ['c', 'k'] wall ['c', 'k'] drop ['c', 'k']
+  real overdamped_pendulum u_tt + c*u_t + k*u = 0     random   pick equation_fit->equation_fit/equation_fit  flagged today ['c', 'k'] wall ['c', 'k'] drop ['c', 'k']
+  real overdamped_pendulum u_tt + c*u_t + k*u = 0     forecast pick equation_fit->equation_fit/equation_fit  flagged today ['c', 'k'] wall ['c', 'k'] drop ['c', 'k']
+  real theophylline u_t = -k*u                 random   pick poly->poly/poly  flagged today [] wall [] drop []
+  real theophylline u_t = -k*u                 forecast pick pinn->equation_fit/equation_fit  flagged today [] wall [] drop []
+  real calf_dye     u_t = -k*u                 random   pick nn->nn/nn  flagged today [] wall [] drop []
+  real calf_dye     u_t = -k*u                 forecast pick nn->nn/nn  flagged today [] wall [] drop []
+  real calf_dye     u_t = -f(u)                random   pick equation_fit->equation_fit/equation_fit  flagged today [] wall [] drop []
+  real calf_dye     u_t = -f(u)                forecast pick pinn->equation_fit/equation_fit  flagged today [] wall [] drop []
+D-b: warnings kept by wall and lost by drop: none
+
+DECISION: DROP
+
+== val_150_1pct.jsonl (n=150)
+  S1 right eqs: classical returned 36/36 (today 36), incomplete note 0/36 -> PASS
+  S2 incomplete eqs: note fires 18/30 (today 18) -> PASS
+  S3 loose curves returned: 0 (today 10 of 66) -> PASS
+  where today returned a loose curve: now {'poly': 2, 'equation_fit': 6, 'nn': 2}; held-out error ratio median 1.10, max 1.48
+  pinn: exact-solution / own held-out error, median 1.14 all, 1.34 incomplete eqs
+  poly_physics: exact-solution / own held-out error, median 1.13 all, 1.40 incomplete eqs
+  mean seconds per dataset (whole record): 13.2
+== val_50_5pct.jsonl (n=50)
+  S1 right eqs: classical returned 35/36 (today 35), incomplete note 1/36 -> FAIL
+  S2 incomplete eqs: note fires 11/30 (today 15) -> FAIL
+  S3 loose curves returned: 0 (today 14 of 66) -> PASS
+  where today returned a loose curve: now {'equation_fit': 6, 'poly': 6, 'spline': 2}; held-out error ratio median 1.31, max 1.78
+  pinn: exact-solution / own held-out error, median 1.08 all, 1.24 incomplete eqs
+  poly_physics: exact-solution / own held-out error, median 1.27 all, 1.41 incomplete eqs
+  mean seconds per dataset (whole record): 13.9

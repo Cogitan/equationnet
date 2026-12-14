@@ -112,6 +112,9 @@ def read_table(path) -> Columns:
             if sep in head[0]:
                 raise ValueError(f"{path.name} seems to separate values with {word}; "
                                  "equationnet reads comma-separated files (save as CSV with commas)")
+    if head and all(re.fullmatch(r"\s*[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?\s*", h) for h in head):
+        raise ValueError(f"{path.name} has no header row (its first line is numbers, which would "
+                         "be lost as column names). Add a first line naming the columns, e.g. t,u")
     body = rows[1:]
     if not body:
         raise ValueError(f"{path.name} has a header but no data rows")

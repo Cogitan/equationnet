@@ -153,12 +153,17 @@ def standard_errors(J, r):
     if dof <= 0 or not np.all(np.isfinite(J)):
         return np.full(J.shape[1], np.inf)
     s2 = float(np.sum(r ** 2)) / dof
-    _, S, Vt = np.linalg.svd(J, full_matrices=False)
+    # each column scaled to unit length first, so a constant of size 1e-12 next to one of
+    # size 1 is not read as unconstrained (the flatness cut compares singular values);
+    # mathematically the same covariance otherwise
+    d = np.linalg.norm(J, axis=0)
+    d = np.where(d > 0, d, 1.0)
+    _, S, Vt = np.linalg.svd(J / d, full_matrices=False)
     if S[0] == 0:
         return np.full(J.shape[1], np.inf)
     flat = S < 1e-10 * S[0]
     w = np.where(flat, 0.0, 1 / np.where(flat, 1.0, S) ** 2)
-    var = s2 * (Vt.T ** 2 @ w)
+    var = s2 * (Vt.T ** 2 @ w) / d ** 2
     blind = (Vt.T ** 2 @ flat.astype(float)) > 1e-6       # touches an unconstrained direction
     return np.where(blind, np.inf, np.sqrt(var))
 '''
@@ -173,10 +178,67 @@ MAX_WORK = 5000    # solver evaluations allowed per solve (at least 50 per data 
 
 <<EXPLICIT_FN>>
 
+RULES = <<RULES>>   # signs and ranges stated for constants, e.g. {"k": ">0", "L": (1, 10)}
+# A rule is built into what the fit can write down, never a penalty it may trade away:
+# the fit works on an unrestricted number z and the constant is k = exp(z) (> 0),
+# k = -exp(z) (< 0), or k = lo + (hi - lo) / (1 + exp(-z)) (between lo and hi). Every
+# value the search can reach obeys the rule.
+
+
+def _const(i, z):
+    """Constant i from its unrestricted fit number z."""
+    r = RULES.get(PARAMS[i])
+    if r is None:
+        return z
+    z = np.clip(z, -700.0, 700.0)
+    if r == ">0":
+        return np.exp(z)
+    if r == "<0":
+        return -np.exp(z)
+    lo, hi = r
+    return lo + (hi - lo) / (1.0 + np.exp(-z))
+
+
+def _raw(i, c):
+    """The fit number for constant value c (inverse of _const). A value that breaks the
+    rule (a starting guess) is moved inside it: its size kept for a sign, near the
+    nearer end for a range."""
+    r = RULES.get(PARAMS[i])
+    if r is None:
+        return c
+    if r in (">0", "<0"):
+        a = abs(float(c))
+        return float(np.log(a)) if np.isfinite(a) and a > 0 else float(np.log(1e-3))
+    lo, hi = r
+    f = (float(c) - lo) / (hi - lo)
+    f = min(max(f, 1e-3), 1 - 1e-3) if np.isfinite(f) else 0.5
+    return float(np.log(f / (1 - f)))
+
+
+def _slope(i, z):
+    """d(constant)/d(fit number), to carry standard errors over to the constant."""
+    r = RULES.get(PARAMS[i])
+    if r is None:
+        return 1.0
+    z = float(np.clip(z, -700.0, 700.0))
+    if r in (">0", "<0"):
+        return float(np.exp(z))
+    lo, hi = r
+    e = 1.0 / (1.0 + np.exp(-z))
+    return float((hi - lo) * e * (1 - e))
+
+
+def _to_raw(g):
+    """A guess written as constants, turned into fit numbers."""
+    g = np.array(g, float)
+    for i in range(len(PARAMS)):
+        g[i] = _raw(i, g[i])
+    return g
+
 
 def _split(theta):
     k = len(PARAMS)
-    P = dict(zip(PARAMS, theta[:k]))
+    P = {p: _const(i, theta[i]) for i, p in enumerate(PARAMS)}
     ic = theta[k:k + ORDER]
     k += ORDER
     F = {}
@@ -223,7 +285,8 @@ def simulate(theta, t0, t, limit=np.inf):
         try:
             with np.errstate(all="ignore"):
                 sol = solve_ivp(rhs, (t0, end), ic, t_eval=ts if forward else ts[::-1],
-                                method="LSODA", rtol=1e-8, atol=1e-10, events=runaway)
+                                method="LSODA", rtol=1e-8, events=runaway,
+                                atol=1e-10 * (float(np.max(np.abs(ic))) or 1.0))   # scaled: data of size 1e-9 too
         except _TooCostly:
             return None
         if not sol.success or sol.status == 1 or sol.y.shape[1] != len(ts):
@@ -304,7 +367,8 @@ def _state_at(theta, t_from, t_to):
 
     try:
         with np.errstate(all="ignore"):
-            sol = solve_ivp(rhs, (t_from, t_to), ic, method="LSODA", rtol=1e-8, atol=1e-10)
+            sol = solve_ivp(rhs, (t_from, t_to), ic, method="LSODA", rtol=1e-8,
+                            atol=1e-10 * (float(np.max(np.abs(ic))) or 1.0))
     except _TooCostly:
         return None
     if not sol.success:
@@ -377,6 +441,7 @@ def _start_earlier(best, t, y, t0, t_want, scale, limit, loc_at):
         return None
     r_eq = np.concatenate([f.fun[:m] * np.sqrt((m + ORDER - p_all) / (m - p_all)), np.zeros(ORDER)])
     se = standard_errors(f.jac, r_eq)[:n]
+    se = [s * abs(_slope(i, f.x[i])) for i, s in enumerate(se)]
     state = {"theta": f.x, "t0": t_want, "se": dict(zip(PARAMS, map(float, se)))}
     # can the data alone place u(t_want) within half the data's spread?
     se_start = standard_errors(f.jac[:m], f.fun[:m])[n]
@@ -480,13 +545,19 @@ def train(X, y, seed=0, domain=None):
     guesses = []
     reg = _regression_start(t, y, cheb)
     if reg is not None:
+        reg = _to_raw(reg)
         guesses.append(reg)
     for v in (1.0, 0.1, 10.0):
-        guesses.append(np.concatenate([v * np.ones(n), np.zeros(nu)]))
+        guesses.append(_to_raw(np.concatenate([v * np.ones(n), np.zeros(nu)])))
+    ranged = [i for i, p in enumerate(PARAMS) if isinstance(RULES.get(p), tuple)]
+    rng_range = np.random.default_rng(seed + 1)   # separate, so fits without rules are unchanged
     for _ in range(SCREEN if n + nu else 0):
         g = np.concatenate([10 ** rng.uniform(-2, 2, n), np.zeros(nu)])
         for j in range(len(UFUNCS)):   # unknown functions start as a random straight line
             g[n + j * (UDEG + 1) + 1] = rng.choice([-1.0, 1.0]) * 10 ** rng.uniform(-2, 2)
+        g = _to_raw(g)
+        for i in ranged:               # a ranged constant: spread across its range
+            g[i] = rng_range.uniform(-4.0, 4.0)
         guesses.append(g)
     if n == 0 and nu == 0:
         guesses = [np.zeros(0)]
@@ -560,6 +631,7 @@ def train(X, y, seed=0, domain=None):
     tied = [f for f in fits if 2 * (f.cost - low) <= 4 * noise]
     best = min(tied, key=lambda f: (turns(f.x), f.cost))
     se = standard_errors(best.jac, best.fun)[:len(PARAMS)]
+    se = [s * abs(_slope(i, best.x[i])) for i, s in enumerate(se)]
     state = {"theta": best.x, "t0": t0, "se": dict(zip(PARAMS, map(float, se)))}
     # Profile check: the standard errors treat the fit as a straight line near the best
     # constants, and a curved valley of equally good fits can make a constant look pinned
@@ -572,10 +644,14 @@ def train(X, y, seed=0, domain=None):
     loose = []
     for i, name in enumerate(PARAMS):
         v = best.x[i]
-        if PROFILE <= 0 or v == 0 or not np.isfinite(v) or s2 <= 0:
+        c = _const(i, v)
+        if PROFILE <= 0 or c == 0 or not np.isfinite(c) or s2 <= 0:
             continue
         Ji, Jr = best.jac[:, i], np.delete(best.jac, i, axis=1)
-        for val in (v * (1 - PROFILE), v * (1 + PROFILE)):
+        moves = [c * (1 - PROFILE), c * (1 + PROFILE)]
+        if isinstance(RULES.get(name), tuple):     # stay inside a stated range
+            moves = [m for m in moves if RULES[name][0] < m < RULES[name][1]]
+        for val in [_raw(i, m) for m in moves]:
             rest = np.delete(best.x, i)
             # two starts for the others: as they are, and moved along the valley's local
             # direction (the fit's own linear prediction of how they follow this constant)
@@ -601,6 +677,16 @@ def train(X, y, seed=0, domain=None):
     if loose:
         state["loose"] = loose
     notes = []
+    for i, name in enumerate(PARAMS):
+        r = RULES.get(name)
+        if isinstance(r, tuple):
+            c = float(_const(i, best.x[i]))
+            edge = r[0] if c - r[0] < r[1] - c else r[1]
+            if abs(c - edge) <= 1e-3 * (r[1] - r[0]):
+                state.setdefault("edge", []).append(name)
+                notes.append(f"{name} = {c:.4g} sits at the end of the range you stated "
+                             f"({r[0]:g} to {r[1]:g}): the data pull it further, so either the "
+                             "range or the equation does not match these data.")
     if t_want < t0:
         try:
             loc_at = (np.array([float(loc.deriv(m)(t_want)) if m else float(loc(t_want))
@@ -634,7 +720,7 @@ def predict(state, X):
 
 
 def fitted_params(state):
-    return {p: float(v) for p, v in zip(PARAMS, state["theta"][:len(PARAMS)])}
+    return {p: float(_const(i, state["theta"][i])) for i, p in enumerate(PARAMS)}
 
 
 def uncertainty(state):

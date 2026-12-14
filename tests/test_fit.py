@@ -352,10 +352,11 @@ def test_predict_two_variables_needs_rows():
         r.best.predict([0.1, 0.2, 0.3])
 
 
-def test_repr_is_the_table():
+def test_repr_is_the_summary_then_the_table():
     t, u = oscillator()
     r = en.fit("u_tt + c*u_t + k*u = 0", {"t": t, "u": u}, models=["poly"], verbose=False)
-    assert repr(r) == r.table()
+    assert repr(r) == r.summary() + "\n\n" + r.table()
+    assert r.summary().startswith("verdict:   your equation itself was not checked")
     assert r._repr_html_().startswith("<pre>")
 
 
@@ -443,3 +444,180 @@ def test_incomplete_equation_is_flagged_and_the_complete_one_is_not():
     assert wrong.equation_notes() and "equation may be incomplete" in wrong.table()
     right = en.fit("u_t = -V*u/(K + u)", {"t": t, "u": u}, models=models, verbose=False)
     assert right.equation_notes() == []
+
+
+# ---- leftover shape: the residual ratio, no noise level needed ----------------
+
+def test_residual_ratio_is_near_one_for_noise_and_large_for_a_smooth_misfit():
+    from equationnet.fit import residual_ratio
+    rng = np.random.default_rng(7)
+    white = rng.standard_normal(150)
+    r, p = residual_ratio(white)
+    assert 0.8 < r < 1.25 and p > 0.05
+    smooth = np.sin(np.linspace(0, 6, 150)) + 0.1 * white
+    r, p = residual_ratio(smooth)
+    assert r > 10 and p == pytest.approx(1e-4)
+    # no noise level: scaling the residuals changes nothing; fixed generator: same p every time
+    assert residual_ratio(1000 * smooth) == pytest.approx((r, p))
+    assert residual_ratio(white) == residual_ratio(white)
+    assert residual_ratio(white, permutations=999)[1] >= 1 / 1000
+
+
+def test_leftover_shape_flags_a_missing_term_and_not_the_complete_equation():
+    t, u = _mm()
+    wrong = en.fit("u_t = -k*u", {"t": t, "u": u}, models=["equation_fit"], verbose=False)
+    assert wrong.shape["status"] == "ok" and wrong.shape["p"] < 0.01
+    note = wrong.shape_notes()[0]
+    assert note in wrong.equation_notes() and "needs no noise level" in note
+    assert "correlated from one point to the next" in note       # what it cannot tell apart
+    right = en.fit("u_t = -V*u/(K + u)", {"t": t, "u": u}, models=["equation_fit"], verbose=False)
+    assert right.shape["p"] >= 0.01 and right.shape_notes() == []
+    assert "leftover shape: residual ratio" in right.table()
+    # rows in any order: the check sorts by the variable (shuffled rows hold out other
+    # points, so the fit and the ratio move a little, not to a wrong-equation value)
+    k = np.random.default_rng(1).permutation(len(t))
+    shuffled = en.fit("u_t = -V*u/(K + u)", {"t": t[k], "u": u[k]}, models=["equation_fit"],
+                      verbose=False)
+    assert shuffled.shape["ratio"] == pytest.approx(right.shape["ratio"], rel=0.05)
+    assert shuffled.shape_notes() == []
+
+
+def test_leftover_shape_says_when_it_is_not_run():
+    t, u = oscillator(40, noise=0.01)
+    r = en.fit("u_tt + c*u_t + k*u = 0", {"t": t, "u": u}, models=["equation_fit"], verbose=False)
+    assert r.shape["status"].startswith("not run: 40 points") and r.shape_notes() == []
+    assert "leftover shape: not run: 40 points; it needs at least 50." in r.table()
+    t, u = oscillator(60, noise=0.01)
+    t = np.repeat(t[::2], 2)
+    r = en.fit("u_tt + c*u_t + k*u = 0", {"t": t, "u": u}, models=["equation_fit"], verbose=False)
+    assert "repeat" in r.shape["status"]
+    # without a classical fit there is nothing to check
+    t, u = oscillator(60, noise=0.01)
+    assert en.fit("u_tt + c*u_t + k*u = 0", {"t": t, "u": u}, models=["poly"], verbose=False).shape is None
+
+
+def test_shape_note_from_a_stored_result():
+    from equationnet.fit import Result
+    from equationnet.parse import parse_equation
+    eq = parse_equation("u_t = -k*u", target="u", indep=["t"])
+    shape = {"status": "ok", "ratio": 5.0, "p": 1e-4, "n": 100, "var": "t"}
+    r = Result(eq, "random", 120, 30, _note_cands(1.0), shape=shape)
+    assert len(r.equation_notes()) == 1 and "residual ratio 5" in r.equation_notes()[0]
+    assert Result(eq, "random", 120, 30, _note_cands(1.0), shape={**shape, "p": 0.2}).equation_notes() == []
+
+
+# ---- rules: signs and ranges built into the classical fit --------------------
+
+def test_rules_are_obeyed_and_change_nothing_when_already_met():
+    t, u = oscillator(noise=0.01)
+    free = en.fit("u_tt + c*u_t + k*u = 0", {"t": t, "u": u}, models=["equation_fit"], verbose=False)
+    ruled = en.fit("u_tt + c*u_t + k*u = 0", {"t": t, "u": u}, models=["equation_fit"],
+                   rules={"c": ">0", "k": (1, 10)}, verbose=False)
+    p0, p1 = free.candidates["equation_fit"].params, ruled.candidates["equation_fit"].params
+    assert p1["c"] > 0 and 1 < p1["k"] < 10
+    assert abs(p1["k"] - p0["k"]) < 1e-3 and abs(p1["c"] - p0["c"]) < 1e-3
+    assert np.isfinite(ruled.candidates["equation_fit"].param_se["k"])
+
+
+def test_a_range_is_a_wall_not_a_penalty():
+    t = np.arange(0, 20.0)                     # spring k = 4 sampled once per time unit:
+    u = np.cos(2 * t)                          # k = 68.6 passes through the same points
+    r = en.fit("u_tt + k*u = 0", {"t": t, "u": u}, models=["equation_fit"],
+               rules={"k": (40, 100)}, verbose=False)
+    k = r.candidates["equation_fit"].params["k"]
+    assert 40 < k < 100 and abs(k - (2 + 2 * np.pi) ** 2) < 0.1
+
+
+def test_a_range_edge_is_reported():
+    t, u = oscillator(noise=0.01)
+    r = en.fit("u_tt + c*u_t + k*u = 0", {"t": t, "u": u}, models=["equation_fit"],
+               rules={"k": (5, 10)}, verbose=False)
+    c = r.candidates["equation_fit"]
+    assert abs(c.params["k"] - 5) < 0.01 and "end of the range you stated" in c.note
+
+
+@pytest.mark.parametrize("bad, msg", [
+    ({"q": ">0"}, "not an unknown constant"),
+    ({"k": ">=0"}, 'a rule is ">0"'),
+    ({"k": (5, 1)}, "low < high"),
+    ("k>0", "must be a dict"),
+])
+def test_bad_rules_are_errors(bad, msg):
+    t, u = oscillator()
+    with pytest.raises(ValueError, match=msg):
+        en.fit("u_tt + c*u_t + k*u = 0", {"t": t, "u": u}, models=["equation_fit"], rules=bad,
+               verbose=False)
+
+
+def test_rules_and_known_on_one_constant_is_an_error():
+    t, u = oscillator()
+    with pytest.raises(ValueError, match="known= already fixes"):
+        en.fit("u_tt + c*u_t + k*u = 0", {"t": t, "u": u}, known={"k": 4.0}, rules={"k": ">0"},
+               models=["equation_fit"], verbose=False)
+
+
+def test_rules_on_a_pde_are_refused_in_words():
+    with pytest.raises(ValueError, match="one variable only"):
+        en.fit("u_t = D*u_xx", heat(), rules={"D": ">0"}, models=["equation_fit"], verbose=False)
+
+
+def test_rules_say_which_models_they_do_not_limit():
+    t, u = oscillator(noise=0.01)
+    # with an unknown function the PINN can still be returned, so the note says the rules
+    # do not limit it
+    r = en.fit("u_tt + c*u_t + f(u) = 0", {"t": t, "u": u}, models=["equation_fit", "pinn"],
+               rules={"c": ">0"}, config={"pinn": FAST["pinn"]}, verbose=False)
+    assert any("built into the classical fit only" in n and "PINN" in n for n in r.notes)
+    # without one the PINN is a yardstick (never returned), so there is nothing to warn about
+    r = en.fit("u_tt + c*u_t + k*u = 0", {"t": t, "u": u}, models=["equation_fit", "pinn"],
+               rules={"k": ">0"}, config={"pinn": FAST["pinn"]}, verbose=False)
+    assert r.candidates["pinn"].yardstick
+    assert not any("built into the classical fit only" in n for n in r.notes)
+
+
+# --- P1 amendment A1: PINN and physics polynomial are yardsticks where the classical fit applies
+
+def test_yardstick_is_never_returned_but_counts_in_the_incomplete_check():
+    from equationnet.fit import Candidate, Result
+    from equationnet.parse import parse_equation
+    eq = parse_equation("u_t = -k*u", target="u", indep=["t"])
+    noise = 0.05 * np.random.default_rng(5).standard_normal(30)
+
+    def cand(name, errors, uses, yard=False):
+        c = Candidate(name, name, uses, train_rmse=0.05, yardstick=yard)
+        c.fold_errors = [errors]
+        c.holdout_rmse = float(np.sqrt(np.mean(errors ** 2)))
+        c.params = {"k": 9.0} if uses else {}
+        return c
+
+    cs = {"pinn": cand("pinn", noise, True, yard=True),
+          "equation_fit": cand("equation_fit", 3.0 * noise[::-1], True),
+          "nn": cand("nn", 4.0 * noise, False)}
+    r = Result(eq, "random", 120, 30, cs)
+    assert r.ranked[0].name == "pinn" and [c.name for c in r.answers] == ["equation_fit", "nn"]
+    assert r.best.name == "equation_fit" and "pinn" not in {c.name for c in r.tied}
+    assert Result(eq, "random", 120, 30, cs, pick="lowest").best.name == "equation_fit"
+    notes = r.equation_notes()
+    assert len(notes) == 1 and "training penalty" in notes[0]       # the yardstick is the evidence
+    row = [line for line in r.table().splitlines() if line[:1].isdigit() and " pinn " in line][0]
+    assert "yardstick, not an answer" in row and "k=" not in row      # its constants are not shown
+    # without the mark (the old behaviour) the PINN is returned
+    old = {k: Candidate(**{**c.__dict__, "yardstick": False}) for k, c in cs.items()}
+    assert Result(eq, "random", 120, 30, old).best.name == "pinn"
+    # only yardsticks: nothing to return, said in words
+    with pytest.raises(RuntimeError, match="only yardsticks"):
+        Result(eq, "random", 120, 30, {"pinn": cs["pinn"]}).best
+
+
+def test_yardsticks_marked_only_where_the_classical_fit_applies():
+    t, u = oscillator(30, noise=0.01)
+    r = en.fit("u_tt + c*u_t + k*u = 0", {"t": t, "u": u}, models=["equation_fit", "pinn", "poly_physics"],
+               config=FAST, verbose=False)
+    assert r.candidates["pinn"].yardstick and r.candidates["poly_physics"].yardstick
+    assert not r.candidates["equation_fit"].yardstick and r.best.name == "equation_fit"
+    # an unknown function: the classical fit's cubic is a guess too, so no yardsticks
+    r2 = en.fit("u_tt + c*u_t + f(u) = 0", {"t": t, "u": u}, models=["pinn"], config=FAST, verbose=False)
+    assert not r2.candidates["pinn"].yardstick
+    # a PDE: unchanged this round
+    r3 = en.fit("u_t = D*u_xx", heat(), models=["pinn"], config=FAST, verbose=False)
+    assert not r3.candidates["pinn"].yardstick

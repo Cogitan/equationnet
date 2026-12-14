@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .models import MODELS, NotApplicable, render
+from .models import MODELS, NotApplicable, render, check_rules
 from .parse import Equation, check_name, parse_equation
 
 
@@ -63,7 +63,10 @@ class Candidate:
     namespace: dict | None = field(default=None, repr=False)
     state: object = field(default=None, repr=False)
     yours: bool = False                # a model passed in by the user (YourModel)
+    yardstick: bool = False            # shown and scored, never returned (see YARDSTICKS)
     variables: tuple = ()              # the data's variable columns, in order
+    aliases: dict = field(default_factory=dict, repr=False)   # {equation name: your data's column name}
+    domain: tuple | None = field(default=None, repr=False)    # (low, high) per variable of the training data
 
     @property
     def ok(self) -> bool:
@@ -86,18 +89,23 @@ class Candidate:
         e.g. predict([12, 14]) or predict(12.0). Named input (a DataFrame, a dict of
         columns, or a pandas Series for one point) is matched by name, not position."""
         d = len(self.variables)
-        named = hasattr(X, "columns") or isinstance(X, dict) or (
-            hasattr(X, "index") and hasattr(X, "to_dict") and not hasattr(X, "columns"))
+        series = hasattr(X, "index") and hasattr(X, "to_dict") and not hasattr(X, "columns")
+        names = {v: [v] + ([self.aliases[v]] if v in self.aliases else []) for v in self.variables}
+        if series and d == 1 and not any(n in X.index for n in names[self.variables[0]]):
+            X = np.asarray(X, float)                # a Series of values (e.g. df.t): one point each
+            series = False
+        named = hasattr(X, "columns") or isinstance(X, dict) or series
         if named and d:
             keys = list(X.columns) if hasattr(X, "columns") else list(X.keys() if isinstance(X, dict) else X.index)
-            missing = [v for v in self.variables if v not in keys]
+            pick = {v: next((n for n in names[v] if n in keys), None) for v in self.variables}
+            missing = [v for v, k in pick.items() if k is None]
             if missing:
-                raise ValueError(f"predict input has no column {', '.join(missing)} "
-                                 f"(it needs {', '.join(self.variables)})")
+                want = ", ".join(" or ".join(names[v]) for v in self.variables)
+                raise ValueError(f"predict input has no column {', '.join(missing)} (it needs {want})")
             if hasattr(X, "columns") or isinstance(X, dict):
-                X = np.column_stack([np.atleast_1d(np.asarray(X[v], float)) for v in self.variables])
-            else:                                   # a Series: one point
-                X = np.asarray([[float(X[v]) for v in self.variables]])
+                X = np.column_stack([np.atleast_1d(np.asarray(X[pick[v]], float)) for v in self.variables])
+            else:                                   # a Series with variable names: one point
+                X = np.asarray([[float(X[pick[v]]) for v in self.variables]])
         a = np.asarray(X, float)
         if a.ndim > 2:
             raise ValueError(f"predict needs a 2-D input (one row per point); got {a.ndim} dimensions")
@@ -112,6 +120,22 @@ class Candidate:
         elif d and a.shape[1] != d:
             raise ValueError(f"predict needs {d} column(s) ({', '.join(self.variables)}); "
                              f"got {a.shape[1]}")
+        bad = ~np.all(np.isfinite(a), axis=1) if a.ndim == 2 and len(a) else None
+        if bad is not None and bad.any():
+            out = np.full(len(a), np.nan)
+            if (~bad).any():
+                out[~bad] = self.predict(a[~bad])
+            return out
+        if not self.uses_equation and self.domain is not None and len(a):
+            lo, hi = self.domain
+            span = np.where(hi > lo, hi - lo, 1.0)
+            out = np.any((a < lo - 0.05 * span) | (a > hi + 0.05 * span), axis=1)
+            if out.any():
+                import warnings
+                warnings.warn(f"{self.title} does not use the equation, and {int(out.sum())} of the "
+                              f"{len(a)} points are outside the range of the data it was trained on; "
+                              "its predictions there are guesses (a model that uses the equation "
+                              "extrapolates far better)", stacklevel=2)
         return self.namespace["predict"](self.state, a)
 
     def learned_function(self, name: str, z) -> np.ndarray:
@@ -132,6 +156,15 @@ class Candidate:
 # coefficients, held by the equation), the PINN (thousands of weights, held by the
 # equation), then the data-only models.
 SIMPLEST_FIRST = ["equation_fit", "poly_physics", "pinn", "poly", "spline", "nn"]
+
+# Only real answers (research/only-real-answers, P1, amendment A1): the PINN and the physics
+# polynomial hold the equation only as a training penalty, so their curves need not solve
+# it. Where the classical fit, whose curve is the solver's own solution, applies (one
+# variable, no unknown function), they are yardsticks: scored and shown, never returned,
+# never used for constant warnings. They still count in the "equation may be incomplete"
+# check, where a curve that bends away from the equation and fits better is evidence.
+# Validated on fresh seeds: research/only-real-answers/p1/RESULTS-P1.md.
+YARDSTICKS = ("pinn", "poly_physics")
 
 
 def _with_se(name, value, se):
@@ -163,6 +196,63 @@ def _noise_bound(e: np.ndarray) -> float:
 
 INCOMPLETE_RATIO = 1.5      # equation_notes: classical fit's held-out error (the table's) vs the lowest
 INCOMPLETE_MIN_POINTS = 3   # equation_notes: fewest held-out points it judges on
+
+# Leftover-shape check (research/only-real-answers/round2): needs no noise level. The
+# classical fit's residuals on all the data, in order of the variable, are compared with
+# their own point-to-point jumps: R = mean(res^2) / (0.5 * mean(diff(res)^2)) is about 1
+# when they are independent noise and larger when they roll smoothly (a missing term).
+# Null: the same residuals shuffled (keeps their size, destroys their order). Bars frozen
+# before this check ran on any seed (PREREG-R2.md, cb6735c); RESULTS-R2.md: 0/108 right
+# equations flagged, 74/90 wrong ones caught (the 1.5x line on seeds 3001-3003: 18/30
+# datasets). It cannot tell a missing term from noise correlated point to point (lag-1
+# 0.2, 150 points: 2 of 3 noise draws flagged all six right equations), so the note says so.
+SHAPE_ALPHA = 0.01
+SHAPE_MIN_POINTS = 50          # validated at 50 and 150 points
+SHAPE_PERMUTATIONS = 9999
+SHAPE_SEED = 12345             # fixed, so the same data always give the same p
+SHAPE_BUDGET = 5e7             # permutations x points; fewer permutations past it (at least 999)
+
+
+def residual_ratio(res, permutations: int = SHAPE_PERMUTATIONS, seed: int = SHAPE_SEED):
+    """(R, p) for residuals in order. R = mean(res^2) / (0.5 * mean(diff(res)^2)): about 1
+    for independent noise, larger when neighboring residuals are alike. p: share of
+    shuffled orders (plus the observed one) with R at least as large."""
+    res = np.asarray(res, float)
+    num = float(np.mean(res ** 2))
+    r = num / (0.5 * float(np.mean(np.diff(res) ** 2)))
+    rng = np.random.default_rng(seed)
+    chunk = max(1, int(5e5 // len(res)))     # about 4 MB of shuffles at a time
+    hits, done = 0, 0
+    while done < permutations:
+        b = min(chunk, permutations - done)
+        perms = np.array([rng.permutation(res) for _ in range(b)])
+        rb = num / (0.5 * np.mean(np.diff(perms, axis=1) ** 2, axis=1))
+        hits += int(np.sum(rb >= r))
+        done += b
+    return float(r), float((1 + hits) / (permutations + 1))
+
+
+def _shape_check(cand: "Candidate", X: np.ndarray, y: np.ndarray, var: str) -> dict:
+    """The leftover-shape check on the classical fit (see SHAPE_ALPHA), or why it was not run."""
+    n = len(y)
+    if n < SHAPE_MIN_POINTS:
+        return {"status": f"not run: {n} points; it needs at least {SHAPE_MIN_POINTS}"}
+    t = X[:, 0]
+    order = np.argsort(t, kind="stable")
+    if np.any(np.diff(t[order]) == 0):
+        return {"status": f"not run: some values of {var} repeat, so the next point in {var} "
+                          "is not defined"}
+    try:
+        res = (y - np.asarray(cand.predict(X), float).ravel())[order]
+    except Exception as exc:
+        return {"status": f"not run: the classical fit could not predict every point ({exc})"}
+    if not np.all(np.isfinite(res)):
+        return {"status": "not run: the classical fit predicts NaN or infinite values at some points"}
+    if not np.any(np.diff(res)):
+        return {"status": "not run: the classical fit passes through every point"}
+    b = SHAPE_PERMUTATIONS if n * SHAPE_PERMUTATIONS <= SHAPE_BUDGET else max(999, int(SHAPE_BUDGET // n))
+    r, p = residual_ratio(res, b)
+    return {"status": "ok", "ratio": r, "p": p, "n": n, "var": var, "permutations": b}
 
 TIE_SE = 2.0   # how many standard errors of the best model's held-out MSE count as a tie
 
@@ -227,6 +317,8 @@ class Result:
     pick: str = "simplest"             # "simplest" (tie rule) or "lowest" (lowest error)
     dropped: list = field(default_factory=list)   # data rows left out (missing or non-finite values)
     notes: list = field(default_factory=list)     # other things the result must say
+    shape: dict | None = None                     # leftover-shape check (_shape_check), or None
+    _data: tuple | None = field(default=None, repr=False)   # (X, y) the fit used, for residuals()
 
     @property
     def ranked(self) -> list[Candidate]:
@@ -234,10 +326,18 @@ class Result:
         return sorted(ok, key=lambda c: c.holdout_rmse)
 
     @property
+    def answers(self) -> list[Candidate]:
+        """Ranked models that can be returned: all but the yardsticks."""
+        return [c for c in self.ranked if not c.yardstick]
+
+    @property
     def tied(self) -> list[Candidate]:
-        """Models within the noise of the lowest held-out error (lowest first): within two
-        standard errors of it, or at the measurement-noise floor (_noise_floor)."""
-        r = self.ranked
+        """Answers within the noise of the lowest answer's held-out error (lowest first):
+        within two standard errors of it, or at the measurement-noise floor (_noise_floor).
+        Yardsticks are left out (see YARDSTICKS)."""
+        return self._tied_in(self.answers)
+
+    def _tied_in(self, r: list[Candidate]) -> list[Candidate]:
         if not r:
             return []
         e = r[0].holdout_errors
@@ -260,8 +360,12 @@ class Result:
         pick="lowest": the lowest error."""
         if not self.ranked:
             raise RuntimeError("no model finished; see result.table()")
+        if not self.answers:
+            raise RuntimeError("only yardsticks finished (the PINN and the physics polynomial, whose "
+                               "curves need not solve the equation, are never returned); include "
+                               "the classical fit or a data-only model")
         if self.pick == "lowest":
-            return self.ranked[0]
+            return self.answers[0]
         return min(self.tied, key=_simplicity)
 
     def __getitem__(self, name: str) -> Candidate:
@@ -281,7 +385,12 @@ class Result:
             se = ref.param_se.get(p) if ref is not None and ref.ok else None
             v = ref.params.get(p) if ref is not None and ref.ok else None
             parts = []
-            if se is not None and not np.isfinite(se):
+            edge = ref is not None and ref.ok and isinstance(ref.state, dict) and p in ref.state.get("edge", ())
+            if edge:
+                parts.append(f"at the end of the range you stated, so its standard error is "
+                             f"undefined there; widen or drop the range for {p} to see where the "
+                             "data put it")
+            elif se is not None and not np.isfinite(se):
                 parts.append(f"not determined (the classical fit is as good along a whole "
                              f"range of {p})")
             elif se is not None and v is not None and abs(v) <= 2 * se:
@@ -317,7 +426,9 @@ class Result:
         for p, (parts, spread, v, se) in self._constant_checks().items():
             if spread and (parts or se is None or not np.isfinite(se)):
                 parts = parts + [f"the equation models disagree, {spread[0]:.4g} to {spread[1]:.4g}"]
-            if parts:
+            if parts and parts[0].startswith("at the end of the range"):
+                notes.append(f"{p}: " + "; ".join(parts) + ".")
+            elif parts:
                 notes.append(f"{p}: " + "; ".join(parts) + ". If you know it, pass known={'" + p +
                              "': ...}. Otherwise more or longer data may help, unless only a "
                              "combination of constants is determined.")
@@ -356,10 +467,32 @@ class Result:
 
         Silent when the classical fit is the lowest or within this margin, which is
         also what too little data looks like: a missing term can be there and still be
-        within the noise, so silence is not a clean bill of health."""
+        within the noise, so silence is not a clean bill of health.
+
+        Also the leftover-shape warning (shape_notes), which needs no noise level."""
+        return self._held_out_notes() + self.shape_notes()
+
+    def shape_notes(self) -> list[str]:
+        """A warning when the classical fit's leftover error has a shape that independent
+        noise does not (the leftover-shape check, SHAPE_ALPHA). Needs no noise level."""
+        s = self.shape
+        if not s or s.get("status") != "ok" or s["p"] >= SHAPE_ALPHA:
+            return []
+        v = s["var"]
+        return [f"the classical fit's leftover error (data minus its curve, in order of {v}) has "
+                f"a shape that independent noise does not: residual ratio {s['ratio']:.3g} (about 1 "
+                f"for noise), p = {s['p']:.2g}. This check needs no noise level. Either the equation "
+                "leaves something out, or the classical fit did not find its best constants, or "
+                "the measurement noise is correlated from one point to the next (filtering, "
+                "oversampling or slow drift make neighboring noise values alike, and this check "
+                f"cannot tell that from a missing term). To look: plot result.residuals() (the "
+                f"leftover against {v}); a smooth trend is a missing term, a fine ripple is likely "
+                "correlated noise."]
+
+    def _held_out_notes(self) -> list[str]:
         ref = self.candidates.get("equation_fit")
-        r = self.ranked
-        if ref is None or not ref.ok or not r or ref is r[0] or ref in self.tied:
+        r = self.ranked              # yardsticks included: a looser curve that fits better is evidence
+        if ref is None or not ref.ok or not r or ref is r[0] or ref in self._tied_in(r):
             return []
         low = r[0]
         scored = ref.holdout_errors
@@ -372,6 +505,9 @@ class Result:
         head = (f"the classical fit, which follows the equation exactly, has held-out error "
                 f"{ref.holdout_rmse:.4g}; {low.title} has {low.holdout_rmse:.4g}, lower by more "
                 "than the noise. ")
+        if low.yardstick:
+            head += (f"({low.title} holds the equation only as a training penalty, so its curve can "
+                     "bend away from it; here bending away fits better.) ")
         if self.equation.ufuncs:
             names = ", ".join(sorted({u.name for u in self.equation.ufuncs}))
             return [head + f"The classical fit takes {names} to be a cubic, which may be too "
@@ -380,7 +516,8 @@ class Result:
                     "constants."]
         return [head + "Either the equation leaves something out, or the classical fit did not "
                 "find its best constants. If the equation should be complete, check it; for a "
-                "part you are unsure of, an unknown function such as f(u) lets the data fill it in."]
+                f"part you are unsure of, an unknown function such as f({self.equation.target}) lets "
+                "the data fill it in."]
 
     def table(self) -> str:
         eq = self.equation
@@ -405,40 +542,47 @@ class Result:
         for c in order:
             if c.name in rank:
                 fitted = ", ".join(_with_se(k, v, c.param_se.get(k)) for k, v in c.params.items()) or "-"
-                mark = "=" if c.name in tied else " "
+                if c.yardstick:
+                    fitted = "yardstick, not an answer"
+                mark = "=" if c.name in tied else ("y" if c.yardstick else " ")
                 lines.append(f"{rank[c.name]:<3}{mark} {c.title:<34}{c.holdout_rmse:>15.4g}"
                              f"{c.seconds:>7.1f}s   {fitted}")
             else:
                 lines.append(f"{'-':<5}{c.title:<34}   {c.status}")
-        if self.ranked:
+        top = self.answers[0] if self.answers else None
+        if top is not None:
             lines += ["", f"best: {self.best.title}. Held-out error is the RMS error on data the models never saw."]
             if tied:
-                n = len(self.ranked[0].holdout_errors)
+                n = len(top.holdout_errors)
                 lines.append(f"=     {len(tied)} models are within the noise of the lowest error on these "
                              f"{n} held-out points, so the data cannot tell them apart.")
                 if self.pick == "lowest":
                     lines.append('      pick="lowest": the lowest error is returned anyway.')
-                elif self.best is self.ranked[0] and self.best.yours:
+                elif self.best is top and self.best.yours:
                     lines.append("      Yours has the lowest error and no built-in model is tied with it, "
                                  "so it is returned.")
-                elif self.best is self.ranked[0] and any(c.yours for c in self.tied):
+                elif self.best is top and any(c.yours for c in self.tied):
                     lines.append("      The lowest is a built-in model and first in the tie order, so it "
                                  "is returned.")
-                elif self.best is self.ranked[0]:
-                    lines.append("      The lowest is also the one the equation constrains most.")
-                elif self.ranked[0].yours and not self.best.yours:
+                elif self.best is top:
+                    lines.append("      The lowest is also the one the equation constrains most." if
+                                 self.best.uses_equation else
+                                 "      The lowest is also the simplest of the tied models.")
+                elif top.yours and not self.best.yours:
                     lines.append(f"      Yours has the lowest error, but on a tie a built-in model is "
                                  f"returned (equationnet cannot see how constrained yours is); "
-                                 f"pick=\"lowest\" would return {self.ranked[0].title}.")
+                                 f"pick=\"lowest\" would return {top.title}.")
                 elif self.best.yours:
                     lines.append(f"      Of your tied models, one you marked as using the equation is "
-                                 f"returned; pick=\"lowest\" would return {self.ranked[0].title}.")
+                                 f"returned; pick=\"lowest\" would return {top.title}.")
                 elif any(c.yours for c in self.tied):
                     lines.append(f"      The first built-in model in the tie order is returned; "
-                                 f"pick=\"lowest\" would return {self.ranked[0].title}.")
+                                 f"pick=\"lowest\" would return {top.title}.")
                 else:
-                    lines.append(f"      The one the equation constrains most is returned; pick=\"lowest\" "
-                                 f"would return {self.ranked[0].title}.")
+                    which = ("The one the equation constrains most" if self.best.uses_equation else
+                             "The simplest of the tied models (none of them uses the equation)")
+                    lines.append(f"      {which} is returned; pick=\"lowest\" "
+                                 f"would return {top.title}.")
         if tied:
             pooled = lambda c: float(np.sqrt(np.mean(c.holdout_errors ** 2)))   # what ties use
             built_tied = [c for c in self.ranked if c.name in tied and not c.yours]
@@ -451,9 +595,22 @@ class Result:
                              "built-in models with larger errors are. Your models are judged against "
                              "a noise level capped at the lowest error; built-in ones against a more "
                              "generous one, so that a tie goes to a built-in model.")
-        lines += [f"note ({c.title}): {c.note}" for c in order if c.ok and c.note]
+        yard = [c for c in self.ranked if c.yardstick]
+        if yard:
+            lines.append(f"y     {' and '.join(c.title for c in yard)}: yardstick{'s' if len(yard) > 1 else ''}, "
+                         "never returned. The equation is only a training penalty there, so the curve "
+                         "need not solve it; only the classical fit's curve is a solution of your "
+                         "equation. Shown to compare, and used in the incomplete check.")
+        lines += [f"note ({c.title}): {c.note}" for c in order if c.ok and c.note and not c.yardstick]
         lines += [f"note: {n}" for n in self.notes]
         lines += [f"equation may be incomplete: {n}" for n in self.equation_notes()]
+        s = self.shape
+        if s and s.get("status") == "ok" and s["p"] >= SHAPE_ALPHA:
+            lines.append(f"leftover shape: residual ratio {s['ratio']:.3g}, p = {s['p']:.2g}: the classical "
+                         "fit's leftover error looks like independent noise (a small missing term "
+                         "can still hide in the noise).")
+        elif s and s.get("status") != "ok":
+            lines.append(f"leftover shape: {s['status']}.")
         mine =[c for c in self.candidates.values() if c.yours]
         if mine:
             lines.append(f"yours: {', '.join(c.name for c in mine)}, scored on the same held-out points "
@@ -470,12 +627,152 @@ class Result:
         lines += [f"models disagree: {n}" for n in self.disagreement_notes()]
         return "\n".join(lines)
 
+    @property
+    def constants(self) -> dict:
+        """The classical fit's constants, {name: (value, standard error)}; {} when it did not
+        run or the equation has none. These are the equation's own constants whichever model
+        is returned (result.best may be a data-only model with none). The standard error
+        assumes the equation is exactly right: read result.summary() before trusting them."""
+        ef = self.candidates.get("equation_fit")
+        if ef is None or not ef.ok:
+            return {}
+        return {k: (float(v), float(ef.param_se.get(k, float("nan")))) for k, v in ef.params.items()}
+
+    def residuals(self):
+        """The classical fit's leftover error on every data point, in order of the variable:
+        a dict of arrays {variable: ..., "data": ..., "fit": ..., "leftover": ...}, ready to
+        plot (leftover against the variable). Equations in one variable only. A smooth trend
+        in the leftover is a missing term; a fine ripple is likely correlated noise."""
+        ef = self.candidates.get("equation_fit")
+        if ef is None or not ef.ok:
+            raise RuntimeError("the classical fit did not run, so there are no residuals to show")
+        if self._data is None or self._data[0].shape[1] != 1:
+            raise RuntimeError("residuals() is for equations in one variable")
+        X, y = self._data
+        order = np.argsort(X[:, 0], kind="stable")
+        fitted = np.asarray(ef.predict(X), float).ravel()
+        v = self.equation.indep[0]
+        return {v: X[order, 0], "data": y[order], "fit": fitted[order], "leftover": (y - fitted)[order]}
+
+    def checks(self) -> dict:
+        """Whether the equation-checks ran and what they found, for code:
+        {"held_out": {...}, "leftover_shape": {...}}. Each has "ran" (bool), "warned" (bool)
+        and either "why_not" or its numbers. Silence from a check that did not run is not
+        silence from a check that passed."""
+        ef = self.candidates.get("equation_fit")
+        out = {}
+        if ef is None or not ef.ok:
+            why = "the classical fit did not run" if ef is None else f"the classical fit {ef.status}"
+            return {"held_out": {"ran": False, "warned": False, "why_not": why},
+                    "leftover_shape": {"ran": False, "warned": False, "why_not": why}}
+        low = self.ranked[0] if self.ranked else None
+        scored = ef.holdout_errors
+        if scored is not None and len(scored) < INCOMPLETE_MIN_POINTS:
+            out["held_out"] = {"ran": False, "warned": False,
+                               "why_not": f"fewer than {INCOMPLETE_MIN_POINTS} held-out points"}
+        else:
+            out["held_out"] = {"ran": True, "warned": bool(self._held_out_notes()),
+                               "ratio": (ef.holdout_rmse / low.holdout_rmse) if low else float("nan"),
+                               "line": INCOMPLETE_RATIO, "tied": ef in self.tied}
+        sh = self.shape or {"status": "not run: so far only for equations in one variable without "
+                                      "an unknown function"}
+        if sh.get("status") == "ok":
+            out["leftover_shape"] = {"ran": True, "warned": sh["p"] < SHAPE_ALPHA, "ratio": sh["ratio"],
+                                     "p": sh["p"], "alpha": SHAPE_ALPHA}
+        else:
+            out["leftover_shape"] = {"ran": False, "warned": False,
+                                     "why_not": sh["status"].removeprefix("not run: ")}
+        return out
+
+    def summary(self) -> str:
+        """The answer in plain words, from the same numbers as the table: does the equation
+        fit your data, does it beat no equation, what are its constants, what is returned."""
+        if not self.ranked:
+            return "verdict:   no model finished; the table says why for each."
+        ef = self.candidates.get("equation_fit")
+        ck = self.checks()
+        warned = [k for k, v in ck.items() if v["warned"]]
+        lines = []
+        pad = "\n           "
+        if ef is None or not ef.ok:
+            why = "it was left out of models" if ef is None else ef.status
+            lines.append(f"verdict:   your equation itself was not checked: the classical fit did not "
+                         f"run ({why}).")
+        elif warned:
+            names = {"held_out": "held-out error", "leftover_shape": "leftover shape"}
+            lines.append(f"verdict:   your equation, as written, looks incomplete for this data: "
+                         f"{len(warned)} check{'s' if len(warned) > 1 else ''} "
+                         f"({', '.join(names[k] for k in warned)}) say{'' if len(warned) > 1 else 's'} so; see "
+                         f"'equation may be incomplete' below.")
+        elif not ck["held_out"]["ran"] and not ck["leftover_shape"]["ran"]:
+            lines.append(f"verdict:   not checked: neither equation check ran (held-out: "
+                         f"{ck['held_out']['why_not']}; leftover shape: "
+                         f"{ck['leftover_shape']['why_not']}). The constants below assume the "
+                         "equation is right.")
+        else:
+            h, sh = ck["held_out"], ck["leftover_shape"]
+            if not h["ran"]:
+                head = f"the held-out check did not run ({h['why_not']})"
+            elif h["tied"]:
+                head = "the classical fit is within the noise of the lowest held-out error"
+            else:
+                head = (f"the classical fit's held-out error is {h['ratio']:.2g} times the lowest, "
+                        f"under the {INCOMPLETE_RATIO:g}x line that warns")
+            if sh["ran"]:
+                head += f", and its leftover error looks like noise (p = {sh['p']:.2g})"
+            else:
+                head += f"; the leftover-shape check did not run ({sh['why_not']})"
+            lines.append(f"verdict:   no sign your equation is wrong: {head}.{pad}Not proof it is "
+                         "complete: a small missing term can hide in the noise, and a constant you "
+                         "know from elsewhere is the best cross-check.")
+        dom = [c for c in self.answers if not c.uses_equation]
+        if ef is not None and ef.ok and dom and np.isfinite(ef.holdout_rmse):
+            n = dom[0]
+            tied = {c.name for c in self.tied}
+            if ef.name in tied and n.name in tied:
+                lines.append(f"           Against no equation: the data cannot tell whether it helps "
+                             f"(tied with {n.title} on the held-out points).")
+            elif ef.holdout_rmse < n.holdout_rmse:
+                lines.append(f"           Against no equation: it helps; the best data-only model "
+                             f"({n.title}) is off by {n.holdout_rmse / ef.holdout_rmse:.2g} times as much "
+                             "on the held-out points.")
+            else:
+                lines.append(f"           Against no equation: data-only models predict the held-out "
+                             f"points better ({n.title}: {ef.holdout_rmse / n.holdout_rmse:.2g} times "
+                             "smaller error).")
+        consts = self.constants
+        if consts:
+            vals = ", ".join(_with_se(k, v, se if np.isfinite(se) or se == float("inf") else None)
+                             for k, (v, se) in consts.items())
+            loose = [p for p, (parts, *_rest) in self._constant_checks().items() if parts]
+            split = [p for p, (parts, spread, *_r) in self._constant_checks().items() if spread and not parts]
+            if warned:
+                tag = "mean little while the equation looks incomplete, however small the +-"
+            elif loose:
+                tag = f"not pinned down: {', '.join(loose)} (see 'not pinned down' below)"
+            elif split:
+                tag = f"the equation models disagree on {', '.join(split)} (see 'models disagree' below)"
+            else:
+                tag = "+- is one standard error, if the equation is exactly right"
+            lines.append(f"constants: {vals}  [{tag}]")
+        elif ef is not None and ef.ok:
+            lines.append("constants: none to fit.")
+        b = self.best
+        if self.pick == "lowest" or b is self.answers[0]:
+            why = "the lowest held-out error"
+        else:
+            why = ("tied with the lowest error and the one the equation constrains most" if
+                   b.uses_equation else "tied with the lowest error and the simplest of the tied models")
+        use = "" if b.uses_equation else ", for predictions; it does not use your equation"
+        lines.append(f"returned:  {b.title} (result.best): {why}{use}.")
+        return "\n".join(lines)
+
     def __repr__(self) -> str:
-        return self.table()
+        return self.summary() + "\n\n" + self.table()
 
     def _repr_html_(self) -> str:
         import html
-        return "<pre>" + html.escape(self.table()) + "</pre>"
+        return "<pre>" + html.escape(repr(self)) + "</pre>"
 
     def save_scripts(self, folder) -> list[Path]:
         folder = Path(folder)
@@ -516,8 +813,19 @@ def _read_csv(path) -> dict[str, np.ndarray]:
     path = Path(path)
     if not path.exists():
         raise FileNotFoundError(f"no such file: {path}")
-    with open(path, newline="", encoding="utf-8-sig") as fh:   # -sig: Excel's byte-order mark
-        rows = [r for r in csv.reader(fh) if any(c.strip() for c in r)]   # blank lines hold nothing
+    raw = path.read_bytes()
+    if raw[:2] == b"PK" or path.suffix.lower() in (".xlsx", ".xls", ".ods"):
+        raise ValueError(f"{path.name} is a spreadsheet file; equationnet reads CSV. In the "
+                         "spreadsheet program: File > Save As > CSV (comma separated)")
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        text = raw.decode("utf-16")
+    else:
+        try:
+            text = raw.decode("utf-8-sig")               # -sig: Excel's byte-order mark
+        except UnicodeDecodeError:
+            text = raw.decode("latin-1")                 # older Excel exports
+    import io
+    rows = [r for r in csv.reader(io.StringIO(text, newline="")) if any(c.strip() for c in r)]
     if not rows:
         raise ValueError(f"{path.name} is empty")
     head = rows[0]
@@ -538,6 +846,9 @@ def _read_csv(path) -> dict[str, np.ndarray]:
                 raise ValueError(f"{path.name} seems to separate values with {word}; "
                                  "equationnet reads comma-separated files (save as CSV with commas)")
     names = [h.strip() for h in head]
+    if all(re.fullmatch(r"[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?", n) for n in names):
+        raise ValueError(f"{path.name} has no header row (its first line is numbers). Add a first "
+                         f"line naming the columns, e.g. t,u")
     if len(set(names)) != len(names):
         raise ValueError(f"{path.name} has a repeated column name: {', '.join(names)}")
     body = rows[1:]
@@ -560,6 +871,10 @@ def _read_csv(path) -> dict[str, np.ndarray]:
 def _columns_from(data) -> dict[str, np.ndarray]:
     if isinstance(data, (str, Path)):
         return _read_csv(data)
+    if isinstance(data, (np.ndarray, list, tuple)):
+        raise ValueError("data needs column names: pass a dict such as {'t': t, 'u': u}, a pandas "
+                         "DataFrame, or a CSV path (a bare array or list has no names, so "
+                         "equationnet cannot tell which column is which)")
     items = [(str(c), data[c]) for c in data.columns] if hasattr(data, "columns") else \
         [(str(k), v) for k, v in dict(data).items()]
     cols = {}
@@ -575,18 +890,84 @@ def _columns_from(data) -> dict[str, np.ndarray]:
     return cols
 
 
-def _load_data(data, target: str) -> tuple[list[str], np.ndarray, np.ndarray, list[int]]:
+def _load_data(data, target: str, columns: dict | None = None, equation: str = ""):
     """Accepts a CSV path, a dict of columns, or a pandas DataFrame. Rows with a missing
     or non-finite value are left out and their (1-based) row numbers returned, so the
-    result can say so; nothing else is changed or dropped."""
+    result can say so; nothing else is changed or dropped. columns renames data columns
+    to the equation's names ({equation name: data column}); with no mapping and a single
+    variable column whose name is not one letter, an equation in primes (u') or in one
+    derivative letter (u_t) reads that column as the letter. Returns (variables, X, y,
+    dropped rows, {equation name: data column} for every renamed column)."""
     cols = _columns_from(data)
     check_name(target, "target")
+    if equation:
+        from .parse import normalize
+        try:
+            equation = normalize(equation)[0]       # du/dt as u_t etc., so the checks below see it
+        except Exception:
+            pass
+    aliases = {}
+    bare = {}                 # "temp" -> "temp (C)": a mapping may name a column without its unit
+    for c in cols:
+        m = re.fullmatch(r"\s*([A-Za-z]\w*)\s*[(\[][^)\]]*[)\]]\s*", c)
+        if m and m.group(1) not in cols:
+            bare[m.group(1)] = c
+    for new, old in (columns or {}).items():
+        check_name(str(new), "name in columns")
+        old = bare.get(old, old)
+        if old not in cols:
+            raise ValueError(f"columns maps {new!r} to {old!r}, but the data has no column {old!r} "
+                             f"(columns: {', '.join(cols)})")
+        if new != old and new in cols and new not in (columns or {}).values():
+            raise ValueError(f"columns maps {new!r} to {old!r}, but the data already has a column "
+                             f"{new!r}")
+        aliases[str(new)] = old
+    if aliases:
+        back = {old: new for new, old in aliases.items()}
+        cols = {back.get(c, c): v for c, v in cols.items()}
+    units = {}
+    for c in list(cols):          # "t (s)", "temp [C]": the name before the unit
+        m = re.fullmatch(r"\s*([A-Za-z]\w*)\s*[(\[][^)\]]*[)\]]\s*", c)
+        if m and m.group(1) not in cols:
+            units[m.group(1)] = c
+    if units:
+        cols = {next((k for k, v in units.items() if v == c), c): v for c, v in cols.items()}
+        aliases.update(units)
+    guessed = None
+    if target not in cols and equation:
+        text = equation
+        named = set(re.findall(r"\b([A-Za-z]\w*)'", text)) | \
+            {m for m, _ in re.findall(r"\b([A-Za-z][A-Za-z0-9]*)_([A-Za-z]+)\b", text)}
+        hits = [c for c in cols if c in named]
+        if len(hits) == 1:
+            guessed, target = hits[0], hits[0]
     if target not in cols:
-        raise ValueError(f"the data has no column '{target}' (columns: {', '.join(cols)}); "
-                         "pass target=... if it has another name")
+        others = [c for c in cols]
+        hint = ""
+        named_eq = set(re.findall(r"\b([A-Za-z]\w*)'", equation)) | \
+            {m for m, _ in re.findall(r"\b([A-Za-z][A-Za-z0-9]*)_([A-Za-z]+)\b", equation)}
+        name = target if target in named_eq or len(named_eq) != 1 else next(iter(named_eq))
+        if len(others) == 2:
+            shown = others[1]
+            hint = (f" If '{shown}' is what you measured: columns={{'{name}': '{shown}'}} "
+                    f"keeps the equation as written, or target='{shown}' with that name in the "
+                    "equation.")
+        raise ValueError(f"the data has no column '{target}' (columns: {', '.join(cols)}).{hint or ' Name the measured column with target=... (and use that name in the equation), or map it with columns=...'}")
+    indep = [c for c in cols if c != target]
+    if len(indep) == 1 and len(indep[0]) > 1 and indep[0] not in aliases.values() and equation:
+        letter = None
+        if re.search(rf"\b{re.escape(target)}'", equation):
+            letter = "t"
+        else:
+            used = set("".join(re.findall(rf"\b{re.escape(target)}_([A-Za-z]+)\b", equation)))
+            if len(used) == 1:
+                letter = used.pop()
+        if letter and letter not in cols:
+            aliases[letter] = aliases.pop(indep[0], indep[0])      # "time (s)" -> time -> t: say t = time (s)
+            cols = {(letter if c == indep[0] else c): v for c, v in cols.items()}
+            indep = [letter]
     for name in cols:
         check_name(name, "column")
-    indep = [c for c in cols if c != target]
     if not indep:
         raise ValueError(f"the data needs at least one variable column besides '{target}' (e.g. t)")
     X = np.column_stack([cols[c] for c in indep])
@@ -596,7 +977,7 @@ def _load_data(data, target: str) -> tuple[list[str], np.ndarray, np.ndarray, li
     if keep.sum() < MIN_POINTS:
         raise ValueError(f"need at least {MIN_POINTS} data points with every value present; "
                          f"got {int(keep.sum())}")
-    return indep, X[keep], y[keep], dropped
+    return indep, X[keep], y[keep], dropped, aliases, guessed
 
 
 def _tcol(indep, time=None):
@@ -895,14 +1276,18 @@ def _stub(name: str, ym: YourModel, trains: bool, indep: list, target: str) -> s
 
 
 def fit(equation: str, data, target: str = "u", known: dict | None = None,
-        models: list[str] | str = "all", split: str = "random", holdout: float = 0.2,
+        rules: dict | None = None, models: list[str] | str = "all", split: str = "random", holdout: float = 0.2,
         seed: int = 0, cv: int | str = 1, predict_at=None, config: dict | None = None,
-        pick: str = "simplest", verbose: bool = True) -> Result:
+        pick: str = "simplest", verbose: bool = True, columns: dict | None = None) -> Result:
     """Train every applicable model and rank them by error on held-out data.
 
     equation   : text, e.g. "u_tt + c*u_t + k*u = 0"
     data       : CSV path, dict of columns, or DataFrame; one column per variable plus the target
     known      : values for constants you already know, e.g. {"k": 4.0}
+    rules      : signs and ranges you know, e.g. {"k": ">0", "L": (1, 10)}. Built into the
+                 classical fit (equations in one variable): every value it can return obeys
+                 them. The PINN and Polynomial + equation are not limited by them; without
+                 an unknown function they are yardsticks, never returned (YARDSTICKS).
     models     : "all" (default), built-in model names, and your own models: anything with
                  fit(X, y) and predict(X), or a function predict(X); wrap one in
                  custom(model, name=..., uses_equation=...) to name it. Yours are scored
@@ -920,6 +1305,10 @@ def fit(equation: str, data, target: str = "u", known: dict | None = None,
                  held-out error (two standard errors of its mean squared error), return
                  the one the equation constrains most (classical fit, physics
                  polynomial, PINN, then the data-only models). "lowest": the lowest error.
+    columns    : your data's column names for the equation's names, e.g.
+                 {"t": "time_s", "u": "temp_C"}, so you can write u' = -k*(u - Ta) whatever
+                 the CSV header says. With one variable column, primes (u') read it as t
+                 without this; the table says so.
     """
     if pick not in ("simplest", "lowest"):
         raise ValueError('pick must be "simplest" or "lowest"')
@@ -942,7 +1331,14 @@ def fit(equation: str, data, target: str = "u", known: dict | None = None,
     if unknown_cfg:
         raise ValueError(f"config names unknown model(s) {', '.join(map(repr, unknown_cfg))}; "
                          f"models: {', '.join(MODELS)}")
-    indep, X, y, dropped = _load_data(data, target)
+    indep, X, y, dropped, aliases, guessed = _load_data(data, target, columns, equation)
+    if guessed:
+        target = guessed
+    if len(indep) > 1 and re.search(rf"\b{re.escape(target)}'", equation):
+        raise ValueError(f"{target}' is a derivative in the one time column, but the data has "
+                         f"{len(indep)} columns besides {target} ({', '.join(indep)}). Remove the "
+                         "columns the equation does not use, or name the time column t and write "
+                         f"{target}_t (and {target}_x etc. for the others)")
     eq = parse_equation(equation, target=target, indep=indep, known=known)
     used = set().union(*eq.derivs.values()) | {str(s) for s in eq.residual.free_symbols}
     for u in eq.ufuncs:
@@ -954,7 +1350,13 @@ def fit(equation: str, data, target: str = "u", known: dict | None = None,
                          "otherwise remove them from the data")
     if len(y) - max(1, int(round(holdout * len(y)))) < 3:
         raise ValueError(f"holdout={holdout} leaves fewer than 3 of the {len(y)} points to train on")
-    notes = []
+    notes = [f"read {r}." for r in eq.readings]
+    if guessed:
+        notes.append(f"read '{guessed}' as the measured column (target), the one the equation "
+                     "differentiates.")
+    if aliases:
+        notes.append("your columns, as the equation names them: " +
+                     ", ".join(f"{new} = {old}" for new, old in aliases.items()) + ".")
     differentiated = set().union(*eq.derivs.values()) if eq.derivs else set()
     plain = [c for c in indep if c not in differentiated]
     if eq.derivs and plain:
@@ -982,7 +1384,25 @@ def fit(equation: str, data, target: str = "u", known: dict | None = None,
                          f"{', '.join(indep)} are locations")
         where = np.vstack([X, pts])
     domain = (where.min(0), where.max(0))
-    config = config or {}
+    config = dict(config or {})
+    # the PINN and the physics polynomial are yardsticks where the classical fit's exact
+    # solution applies: one variable, no unknown function (YARDSTICKS)
+    exact = len(indep) == 1 and not eq.ufuncs
+    if exact:
+        try:
+            render(eq, "equation_fit", None)
+        except NotApplicable:
+            exact = False
+    if rules:
+        check_rules(rules, eq)
+        if len(indep) != 1:
+            raise ValueError("rules (signs and ranges) are built into the classical fit for "
+                             "equations in one variable only, so far")
+        config["equation_fit"] = dict(config.get("equation_fit") or {}, rules=rules)
+        loose = [m for m in names if m in YARDSTICKS and not exact]
+        if loose:
+            notes.append(f"rules ({', '.join(rules)}) are built into the classical fit only; the "
+                         f"{' and '.join(MODELS[m].title for m in loose)} constants are not limited by them.")
     for m, cfg in config.items():        # check settings even for models not run this time
         if m not in names:
             try:
@@ -992,7 +1412,8 @@ def fit(equation: str, data, target: str = "u", known: dict | None = None,
     out: dict[str, Candidate] = {}
     for name in names:
         spec = MODELS[name]
-        cand = Candidate(name, spec.title, spec.uses_equation, variables=tuple(indep))
+        cand = Candidate(name, spec.title, spec.uses_equation, variables=tuple(indep), aliases=aliases,
+                         yardstick=name in YARDSTICKS and exact)
         out[name] = cand
         try:
             cand.script = render(eq, name, config.get(name))
@@ -1022,6 +1443,7 @@ def fit(equation: str, data, target: str = "u", known: dict | None = None,
             if k > 1:
                 ns, state, rm_tr, _, _ = _train_eval(cand.script, name, X, y, final, ~final, seed, domain)
             cand.namespace, cand.state = ns, state
+            cand.domain = (X[final].min(0), X[final].max(0))
             cand.train_rmse = rm_tr
             cand.holdout_rmse = float(np.mean(cand.fold_rmse))
             cand.fold_errors = errors
@@ -1042,7 +1464,7 @@ def fit(equation: str, data, target: str = "u", known: dict | None = None,
             print(f"  {spec.title:<34} {msg}  ({cand.seconds:.1f}s)")
     for name, ym, trains in yours:
         title = f"{name} (yours{', uses equation' if ym.uses_equation else ''})"
-        cand = Candidate(name, title, ym.uses_equation, yours=True, variables=tuple(indep),
+        cand = Candidate(name, title, ym.uses_equation, yours=True, variables=tuple(indep), aliases=aliases,
                          script=_stub(name, ym, trains, indep, target))
         out[name] = cand
         t0 = time.perf_counter()
@@ -1080,8 +1502,14 @@ def fit(equation: str, data, target: str = "u", known: dict | None = None,
     if scored < 5:
         notes.append(f"the ranking rests on only {scored} held-out point(s); treat it as a rough "
                      "guide (more data, a larger holdout, or cv=5 scores more points)")
+    shape = None
+    ref = out.get("equation_fit")
+    if ref is not None and ref.ok:
+        shape = (_shape_check(ref, X, y, indep[0]) if exact else
+                 {"status": "not run: so far only for equations in one variable without an "
+                            "unknown function"})
     return Result(eq, split, int(final.sum()), n_test, out, folds=k, pick=pick, dropped=dropped,
-                  notes=notes)
+                  notes=notes, shape=shape, _data=(X, y))
 
 
 def generate(equation: str, model: str = "pinn", target: str = "u", indep: list[str] | None = None,

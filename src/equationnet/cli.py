@@ -3,6 +3,7 @@
     equationnet                      (no arguments: a guided session, see guide.py)
     equationnet start                (the same)
     equationnet fit "u_tt + c*u_t + k*u = 0" data.csv [--split forecast] [--out scripts/]
+    equationnet fit "u' = -k*(u - Ta)" coffee.csv --columns t=time_s u=temp_C
     equationnet script "u_t = D*u_xx" --model pinn > train_pinn.py
     equationnet models
 """
@@ -10,6 +11,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 
 from .fit import fit, generate
@@ -28,6 +30,27 @@ def _known(items: list[str]) -> dict:
         if not eq:
             raise ValueError(f"--known takes NAME=NUMBER, e.g. k=4.0; got {it!r}")
     return out
+
+
+def _columns(items: list[str]) -> dict:
+    out = {}
+    for it in items or []:
+        k, eq, v = it.partition("=")
+        if not eq or not k.strip() or not v.strip():
+            raise ValueError(f"--columns takes NAME=COLUMN, e.g. t=time_s u=temp_C; got {it!r}")
+        out[k.strip()] = v.strip()
+    return out
+
+
+def cli_words(text: str) -> str:
+    """Python advice in messages, put in command-line terms."""
+    text = re.sub(r"pass known=\{'(\w+)': \.\.\.\}", r"pass --known \1=VALUE", text)
+    text = re.sub(r"columns=\{'(\w+)': '([^']+)'\}", r"--columns \1=\2", text)
+    text = re.sub(r"target='([^']+)'", r"--target \1", text)
+    text = text.replace('pick="lowest"', "--pick lowest")
+    text = text.replace("plot result.residuals()", "write them with --residuals FILE and plot them")
+    text = text.replace("returned:  ", "returned:  ").replace(" (result.best)", "")
+    return text
 
 
 def _cv(text: str):
@@ -55,7 +78,13 @@ def main(argv: list[str] | None = None) -> int:
     f = sub.add_parser("fit", help="train every model on your data and rank them")
     f.add_argument("equation")
     f.add_argument("data", help="CSV with one column per variable and one for the target")
-    f.add_argument("--target", default="u")
+    f.add_argument("--target", default="u", help="the measured column (default u)")
+    f.add_argument("--columns", nargs="*", metavar="NAME=COLUMN",
+                   help="your column names for the equation's, e.g. --columns t=time_s u=temp_C "
+                        "to write u' = -k*(u - Ta) whatever the CSV header says")
+    f.add_argument("--residuals", metavar="FILE",
+                   help="write the classical fit's leftover error (data minus its curve) to a CSV, "
+                        "to plot against the variable")
     f.add_argument("--known", nargs="*", metavar="NAME=VALUE", help="constants you already know")
     f.add_argument("--models", nargs="*", choices=list(MODELS), help="default: all")
     f.add_argument("--split", choices=["random", "forecast"], default="random")
@@ -78,7 +107,23 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("models", help="list the models")
 
+    if len(argv) >= 2 and argv[0] == "fit" and not {"-h", "--help"} & set(argv):
+        pos = []
+        for x in argv[1:]:          # the positionals: everything before the first option
+            if x.startswith("--"):
+                break
+            pos.append(x)
+        if pos and pos[0].lower().endswith((".csv", ".txt", ".tsv")):
+            print("problem: the equation comes first, then the data file, e.g. "
+                  "equationnet fit \"u_t = -k*u\" data.csv", file=sys.stderr)
+            return 2
+        if len(pos) > 2:
+            print("problem: put the equation in quotes, so the terminal passes it as one piece: "
+                  "equationnet fit \"u_t = -k*u\" data.csv", file=sys.stderr)
+            return 2
     a = p.parse_args(argv)
+    import warnings
+    warnings.formatwarning = lambda msg, *rest, **kw: f"warning: {msg}\n"
     try:
         if a.cmd == "models":
             for m in MODELS.values():
@@ -87,11 +132,27 @@ def main(argv: list[str] | None = None) -> int:
         if a.cmd == "script":
             print(generate(a.equation, a.model, target=a.target, indep=a.vars, known=_known(a.known)))
             return 0
+        if a.residuals and a.models and "equation_fit" not in a.models:
+            raise ValueError("--residuals writes the classical fit's leftover error; add "
+                             "equation_fit to --models")
         res = fit(a.equation, a.data, target=a.target, known=_known(a.known),
                   models=a.models or "all", split=a.split, holdout=a.holdout, seed=a.seed,
-                  cv=_cv(a.cv), predict_at=a.predict_at, pick=a.pick)
+                  cv=_cv(a.cv), predict_at=a.predict_at, pick=a.pick, columns=_columns(a.columns))
         print()
-        print(res.table())
+        print(cli_words(res.summary()))
+        print()
+        print(cli_words(res.table()))
+        if a.residuals:
+            import numpy as np
+            try:
+                r = res.residuals()
+            except RuntimeError as exc:
+                print(f"\nproblem: --residuals: {exc}", file=sys.stderr)
+                return 2
+            np.savetxt(a.residuals, np.column_stack(list(r.values())), delimiter=",",
+                       header=",".join(r), comments="")
+            print(f"\nleftover error of the classical fit written to {a.residuals} "
+                  f"(columns: {', '.join(r)})")
         if a.predict_at:
             from pathlib import Path
 
@@ -109,12 +170,23 @@ def main(argv: list[str] | None = None) -> int:
         if a.out:
             paths = res.save_scripts(a.out)
             print(f"\nscripts written: {', '.join(str(x) for x in paths)}")
+            renamed = next((c.aliases for c in res.candidates.values() if c.aliases), None)
+            if renamed and res._data is not None:
+                from pathlib import Path
+
+                import numpy as np
+                X, y = res._data
+                copy = Path(a.out) / "data_for_scripts.csv"
+                np.savetxt(copy, np.column_stack([X, y]), delimiter=",", comments="",
+                           header=",".join(res.equation.indep + [res.equation.target]))
+                print(f"the scripts read columns {', '.join(res.equation.indep + [res.equation.target])}; "
+                      f"your data with those names: {copy}")
         return 0
     except EquationError as exc:
-        print(f"equation problem: {exc}", file=sys.stderr)
+        print(f"equation problem: {cli_words(str(exc))}", file=sys.stderr)
         return 2
     except (ValueError, OSError, NotApplicable) as exc:   # input problems: say it in words
-        print(f"problem: {exc}", file=sys.stderr)
+        print(f"problem: {cli_words(str(exc))}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
         print("stopped", file=sys.stderr)

@@ -530,6 +530,8 @@ def guided_table(res) -> str:
     """The table, with its Python-only advice put in this session's terms."""
     text = re.sub(r"pass known=\{'(\w+)': \.\.\.\}",
                   r"give \1 when asked which constants you already know", res.table())
+    text = text.replace("plot result.residuals()", "plot the data minus the classical fit's curve "
+                        "(equationnet fit ... --residuals FILE writes it)")
     return re.sub(r"^best: ", "returned: ", text, flags=re.M)
 
 
@@ -540,11 +542,20 @@ def explain(a, res, d: Data) -> None:
         a.out("No model finished; the table above says why for each.", "warn")
         return
     best = res.best
-    eqm = [c for c in ranked if c.uses_equation]
+    # yardsticks (the PINN and the physics polynomial where the classical fit applies) do not
+    # solve the equation, so they do not count as "using it" here
+    eqm = [c for c in ranked if c.uses_equation and not c.yardstick]
     dom = [c for c in ranked if not c.uses_equation]
     unit = f"in the units of {d.measured}"
     a.out("")
     a.out("What this means", "title")
+    # first: does the equation fit this data (the checks), then: does it beat no equation
+    verdict = res.summary().split("\n           Against no equation")[0].split("\nconstants:")[0]
+    verdict = verdict.removeprefix("verdict:   ").replace("\n           ", " ").replace(
+        "'equation may be incomplete' below", "'equation may be incomplete' above")
+    a.out("  Does it fit your data? " + verdict[0].upper() + verdict[1:],
+          "warn" if "looks incomplete" in verdict else None)
+    a.out("  Does it beat no equation?")
     if not eqm:
         a.out("  None of the models that use your equation finished, so this run cannot say whether "
               "it helps. The table says why for each.")

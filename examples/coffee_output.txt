@@ -1,0 +1,35 @@
+# equationnet 1.3.0, 2026-12-14: equationnet fit "u' = -k*(u - Ta)" examples/coffee.csv --columns u=temp_C
+# (times vary from run to run)
+  Polynomial (data only)             0.2353  (0.0s)
+  Smoothing spline (data only)       0.2505  (0.5s)
+  Equation fit (classical)           0.2301  (1.8s)
+  Polynomial + equation              2.499  (3.3s)
+  Neural network (data only)         0.2494  (1.3s)
+  PINN (neural network + equation)   2.658  (1.7s)
+
+verdict:   no sign your equation is wrong: the classical fit is within the noise of the lowest held-out error, and its leftover error looks like noise (p = 0.68).
+           Not proof it is complete: a small missing term can hide in the noise, and a constant you know from elsewhere is the best cross-check.
+           Against no equation: the data cannot tell whether it helps (tied with Polynomial (data only) on the held-out points).
+constants: Ta=21.61+-0.07, k=0.001104+-4.6e-06  [+- is one standard error, if the equation is exactly right]
+returned:  Equation fit (classical): the lowest held-out error.
+
+equation: u' = -k*(u - Ta)
+          target u(t); fit Ta, k
+split: random, 49 points to train, 12 held out
+
+rank model                              held-out error    time   fitted
+-----------------------------------------------------------------------
+1  = Equation fit (classical)                   0.2301    1.8s   Ta=21.61+-0.07, k=0.001104+-4.6e-06
+2  = Polynomial (data only)                     0.2353    0.0s   -
+3  = Neural network (data only)                 0.2494    1.3s   -
+4  = Smoothing spline (data only)               0.2505    0.5s   -
+5  y Polynomial + equation                       2.499    3.3s   yardstick, not an answer
+6  y PINN (neural network + equation)            2.658    1.7s   yardstick, not an answer
+
+best: Equation fit (classical). Held-out error is the RMS error on data the models never saw.
+=     4 models are within the noise of the lowest error on these 12 held-out points, so the data cannot tell them apart.
+      The lowest is also the one the equation constrains most.
+y     Polynomial + equation and PINN (neural network + equation): yardsticks, never returned. The equation is only a training penalty there, so the curve need not solve it; only the classical fit's curve is a solution of your equation. Shown to compare, and used in the incomplete check.
+note: your columns, as the equation names them: u = temp_C, t = time_s.
+leftover shape: residual ratio 0.93, p = 0.68: the classical fit's leftover error looks like independent noise (a small missing term can still hide in the noise).
++-: one standard error, if the equation is exactly right (a wrong or approximate equation can be off by more).
