@@ -800,6 +800,15 @@ can see.
 
 ## Status
 
+1.4.1: a fix for systems. When the solver failed before reaching any of the times asked
+for (for example a predict_at time, or a held-out point before the first training time),
+1.4.0 hit a TypeError. Depending on where, the fit stopped with that error, the classical
+fit was reported as failed with it, or the "which equation" check was reported as not run.
+1.4.1 gives no prediction (NaN) at those times instead. The bug is in equationnet and can
+happen with any SciPy version; it showed up when the GitHub tests failed on Python 3.10
+(SciPy 1.15.3). Nothing else changed: a run that 1.4.0 finished without this TypeError
+gives the same results.
+
 1.4.0: systems of equations, and a fix to the smoothing spline.
 - Systems of two to four ODEs, one per measured quantity: `en.fit([...], data)` or several
   quoted equations on the command line, `noise=` (`--noise`) for known noise levels, the

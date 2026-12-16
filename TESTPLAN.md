@@ -2027,5 +2027,40 @@ versions.
 2.6.0, SciPy 1.17.1): 375 passed. Wheel and sdist built with `uv build` from the working
 tree: `twine check --strict` passed. The wheel installed in a clean Python 3.12 venv:
 `--version` gives 1.4.0, and the predator-prey fit (classical fit and spline) reproduces
-the README's constants and the spline's 1.494. The release build from release/public is
-still to do.
+the README's constants and the spline's 1.494. Released from release/public; the GitHub
+tests then failed on Python 3.10 (see 1.4.1).
+
+## 1.4.1 (2026-12-16): a solve that reaches none of its times gives NaN, not a TypeError
+
+**What failed.** After 1.4.0 was published, its GitHub tests failed on Python 3.10 (Ubuntu
+and Windows; Python 3.13 passed on both): 1 failed, 371 passed, 3 skipped. The failing
+test, tests/test_system.py test_a_failed_backward_solve_leaves_the_forward_predictions_alone,
+stopped with `TypeError: list indices must be integers or slices, not tuple` in
+`simulate` (src/equationnet/_system_core.py). When `solve_ivp` fails before it reaches
+any of the requested times, it returns `y` as an empty list, not an array, and 1.4.0
+indexed it as an array. The test stopped because the error came from the predict_at
+check. Elsewhere 1.4.0 caught the same error: on held-out points it reported the classical
+fit as failed with it, and in the "which equation" check it reported "not run" with it. The
+same SciPy code is in SciPy 1.15.3, 1.17.1 and 1.18.1; whether the solver reaches a
+requested time before failing depends on the installed versions (it did not depend on the
+OS in CI), so the test passed on the 1.4.0 local run (SciPy 1.17.1) and on Python 3.13
+(SciPy 1.18.1, numpy 2.5.5). The CI's Python 3.10 jobs installed SciPy 1.15.3, numpy
+2.2.6 and torch 2.14.1.
+
+**Fix.** `simulate` turns the solver's `y` into an array with one row per state before
+using it, so a solve that reaches no requested time gives NaN at those times (with
+`partial=True`), as intended in 1.4.0 (without `partial=True` it returns no result, as
+before).
+
+**Tests.** New: tests/test_system.py
+test_a_solve_that_fails_before_its_first_time_gives_nan_not_an_error makes every backward
+solve fail at once with an empty `y`. It fails on the 1.4.0 code with the same TypeError
+and passes with the fix. In a clean Python 3.10.20 venv with the CI's versions (SciPy
+1.15.3, numpy 2.2.6, torch 2.14.1): the CI's failing test fails the same way on the 1.4.0
+code; with the fix, tests/test_system.py passes (26 tests). Full suite with the fix, run
+alone (system Python, torch 2.6.0, SciPy 1.17.1): 376 passed.
+
+**Recorded examples and validation.** Not rerun: the change only affects solves (with
+`partial=True`) that reach none of their requested times. In 1.4.0 those stopped the run
+or left a "failed: TypeError" or "not run (TypeError)" line, and no recorded output in
+examples/, research/ or bench/ has either.

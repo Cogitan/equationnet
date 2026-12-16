@@ -138,13 +138,15 @@ def simulate(P, y0, t0, ts, active=None, inputs=None, limit=np.inf, partial=Fals
                                 method="LSODA", rtol=1e-8, atol=1e-10 * scale, events=runaway)
         except Exception:
             sol = None
+        # solve_ivp leaves y as an empty list when it fails before the first requested time
+        y = None if sol is None else np.asarray(sol.y, float).reshape(len(idx), -1)
         whole = sol is not None and sol.success and sol.status != 1 \
-            and sol.y.shape[1] == len(tt) and np.all(np.isfinite(sol.y))
+            and y.shape[1] == len(tt) and np.all(np.isfinite(y))
         if not whole and not partial:
             return None
         vals = np.full((len(idx), len(tt)), np.nan)
         if sol is not None:
-            got = sol.y[:, :len(tt)]
+            got = y[:, :len(tt)]
             good = np.all(np.isfinite(got), axis=0)
             reach = len(good) if good.all() else int(np.argmin(good))
             if forward:

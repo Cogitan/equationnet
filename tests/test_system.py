@@ -159,6 +159,26 @@ def test_a_failed_backward_solve_leaves_the_forward_predictions_alone():
     assert "no prediction (NaN) at 1 of your predict_at times, all before the first data time" in r.table()
 
 
+def test_a_solve_that_fails_before_its_first_time_gives_nan_not_an_error():
+    # solve_ivp leaves y as an empty list when it fails before reaching any requested time;
+    # 1.4.0 indexed it as an array (TypeError on the CI's Python 3.10 jobs, the test above)
+    from types import SimpleNamespace
+    from equationnet import system as sm
+    ns = sm._run(sm.render_system(parse_system(CUBIC, ["x", "y"])), "equation_fit_system")
+    real = ns["solve_ivp"]
+
+    def solve_ivp(f, span, y0, **kw):
+        if span[1] < span[0]:                # every backward solve fails at once
+            return SimpleNamespace(success=False, status=-1, t=[], y=[])
+        return real(f, span, y0, **kw)
+
+    ns["solve_ivp"] = solve_ivp
+    P, y0, ts = {"k": 0.5, "c": 0.3}, [2.0, 0.0], np.array([-1.0, 1.0, 5.0])
+    out = ns["simulate"](P, y0, 0.0, ts, partial=True)
+    assert np.all(np.isnan(out[:, 0])) and np.all(np.isfinite(out[:, 1:]))
+    assert ns["simulate"](P, y0, 0.0, ts) is None
+
+
 def test_held_out_points_the_equations_cannot_reach_are_left_out_of_every_score(monkeypatch):
     from equationnet import system as sm
     from equationnet.fit import _split
