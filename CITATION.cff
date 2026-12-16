@@ -2,10 +2,11 @@ cff-version: 1.2.0
 message: "If you use equationnet, please cite it as below."
 title: "equationnet"
 abstract: >-
-  Type a differential equation and give it your data. equationnet trains six
-  simple models: three that use the equation and three data-only baselines. It
-  ranks them by their error on points they never saw, and gives you each model
-  as a standalone script. You can add models of your own to the comparison.
+  Type a differential equation, or a system of them, and give it your data.
+  equationnet trains simple models, some that use the equations and some
+  data-only baselines, ranks them by their error on points they never saw, and
+  gives you each model as a standalone script. You can add models of your own
+  to the comparison.
 type: software
 authors:
   - family-names: Henderson
@@ -13,8 +14,8 @@ authors:
     affiliation: Cogitan
     orcid: "https://orcid.org/0009-0009-7022-4986"
 doi: 10.5281/zenodo.24570010
-version: 1.3.1
-date-released: 2026-12-14
+version: 1.4.0
+date-released: 2026-12-16
 license: MIT
 repository-code: "https://github.com/Cogitan/equationnet"
 url: "https://github.com/Cogitan/equationnet"

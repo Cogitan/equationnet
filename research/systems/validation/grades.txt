@@ -1,0 +1,38 @@
+B1 validation: 35/36 right runs finish (bar >= 35): PASS
+B1 coverage S1: 20/20 (bar >= 19): PASS
+B1 coverage S2: 20/20 (bar >= 19): PASS
+B1 coverage S3: 20/20 (bar >= 19): PASS
+B1 coverage S4: 20/20 (bar >= 19): PASS
+B1 coverage S5: 20/20 (bar >= 19): PASS
+B1 coverage S6: 20/20 (bar >= 19): PASS
+B3 validation: 35/36 (bar >= 35): PASS; truth check 35/36; returned differs from lowest 0
+B3 coverage S1: 20/20 (bar >= 19): PASS; max stat 0.00
+B3 coverage S2: 20/20 (bar >= 19): PASS; max stat 0.00
+B3 coverage S3: 20/20 (bar >= 19): PASS; max stat 0.00
+B3 coverage S4: 20/20 (bar >= 19): PASS; max stat 0.00
+B3 coverage S5: 19/20 (bar >= 19): PASS; max stat 8.02
+B3 coverage S6: 20/20 (bar >= 19): PASS; max stat 0.00
+B3 condition U: 20/20 (bar >= 19): PASS
+B2 S1: 5/80 misses of +-1.96 SE (bar <= 9), coverage 93.8%, RMS z 1.07: PASS
+B2 S2: 3/40 misses of +-1.96 SE (bar <= 6), coverage 92.5%, RMS z 1.06: PASS
+B2 S3: 6/60 misses of +-1.96 SE (bar <= 7), coverage 90.0%, RMS z 1.09: PASS
+B2 S4: 3/40 misses of +-1.96 SE (bar <= 6), coverage 92.5%, RMS z 1.07: PASS
+B2 S5: 6/80 misses of +-1.96 SE (bar <= 9), coverage 92.5%, RMS z 2.10: PASS
+B2 S6: 5/140 misses of +-1.96 SE (bar <= 14), coverage 96.4%, RMS z 0.95: PASS
+B2 condition U: 7/80 misses of +-1.96 SE (bar <= 9), coverage 91.2%, RMS z 1.20: PASS
+B4: 0/36 right runs warn (bar <= 2): PASS []
+B5: 18/18 incomplete runs warn at system level, 150/1% (bar >= 16): PASS
+B5 reported, 50/5%: 13/18 warn; held-out 1.5x line alone 6/18
+B6: 17/18 name the listed equation and no other (bar >= 15): PASS misses [('W5', 9201, ['v', 'w'])]
+B6 reported, 50/5%: 11/18; forecast split 150/1%: 4/18
+B7: classical forecast error <= 1.5 noise units in 18/18 (bar >= 15), below best data-only in 18/18 (bar >= 15): PASS
+    S1 9201: 1.2 vs 36.47; S1 9202: 1.01 vs 42.38; S1 9203: 1.05 vs 53.17; S2 9201: 1.06 vs 1.87; S2 9202: 1.03 vs 1.84; S2 9203: 0.88 vs 1.07; S3 9201: 0.97 vs 4.88; S3 9202: 0.98 vs 5.44; S3 9203: 0.92 vs 6.99; S4 9201: 0.94 vs 4.89; S4 9202: 0.96 vs 0.99; S4 9203: 1.13 vs 16.79; S5 9201: 1.01 vs 62.16; S5 9202: 0.9 vs 50.33; S5 9203: 0.99 vs 73.9; S6 9201: 1.03 vs 1.33; S6 9202: 1.03 vs 5.47; S6 9203: 0.89 vs 1.26
+B7 control (incomplete systems, same split): <= 1.5 in 0/18, below best data-only in 7/18
+    W1 9201: 20.75 vs 1.44; W1 9202: 16.66 vs 4.05; W1 9203: 31.09 vs 3.66; W2 9201: 2.12 vs 1.23; W2 9202: 3.19 vs 2.48; W2 9203: 3.35 vs 3.93; W3 9201: 1.58 vs 4.82; W3 9202: 2.66 vs 6.99; W3 9203: 2.16 vs 4.61; W4 9201: 12.33 vs 2.12; W4 9202: 5.46 vs 1.7; W4 9203: 5.5 vs 5.31; W5 9201: 15.37 vs 39.81; W5 9202: 27.03 vs 123.31; W5 9203: 6.22 vs 12.45; W6 9201: 3.49 vs 1.12; W6 9202: 9.44 vs 4.16; W6 9203: 5.92 vs 4.72
+B9 S1: median default fit 14.2 s at 150 points, 16.9 s at 50; W1 22.1 s
+B9 S2: median default fit 7.8 s at 150 points, 11.3 s at 50; W2 34.3 s
+B9 S3: median default fit 14.2 s at 150 points, 42.2 s at 50; W3 103.4 s
+B9 S4: median default fit 5.1 s at 150 points, 5.1 s at 50; W4 9.6 s
+B9 S5: median default fit 37.4 s at 150 points, 30.0 s at 50; W5 151.8 s
+B9 S6: median default fit 12.0 s at 150 points, 14.3 s at 50; W6 55.5 s
+noise estimate / true sigma, right runs: 150 points 0.82-1.21; 50 points 0.69-1.54

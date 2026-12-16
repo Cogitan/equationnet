@@ -854,11 +854,15 @@ def example_data(name: str = "spring") -> Path:
 
     "spring": 40 noisy points of a damped spring, u_tt + c*u_t + k*u = 0 with c = 0.3,
     k = 4 and noise standard deviation 0.05 (columns t, u).
+    "predator_prey": 100 noisy points of simulated rabbits R and foxes F, a system of two
+    equations, R' = a*R - b*R*F and F' = c*R*F - d*F with a = 1, b = 0.1, c = 0.075,
+    d = 1.5 and noise standard deviations 0.5 and 0.3 (columns t, R, F).
 
         result = en.fit("u_tt + c*u_t + k*u = 0", en.example_data("spring"))
+        result = en.fit(["R' = a*R - b*R*F", "F' = c*R*F - d*F"], en.example_data("predator_prey"))
     """
     from importlib import resources
-    files = {"spring": "spring.csv"}
+    files = {"spring": "spring.csv", "predator_prey": "predator_prey.csv"}
     if name not in files:
         raise ValueError(f"no example {name!r}; examples: {', '.join(files)}")
     return Path(str(resources.files("equationnet").joinpath("data", files[name])))
@@ -1423,7 +1427,8 @@ def _stub(name: str, ym: YourModel, trains: bool, indep: list, target: str) -> s
 def fit(equation: str, data, target: str = "u", known: dict | None = None,
         rules: dict | None = None, models: list[str] | str = "all", split: str = "random", holdout: float = 0.2,
         seed: int = 0, cv: int | str = 1, predict_at=None, config: dict | None = None,
-        pick: str = "simplest", verbose: bool = True, columns: dict | None = None) -> Result:
+        pick: str = "simplest", verbose: bool = True, columns: dict | None = None,
+        noise: dict | None = None) -> Result:
     """Train every applicable model and rank them by error on held-out data.
 
     equation   : text, e.g. "u_tt + c*u_t + k*u = 0"
@@ -1454,7 +1459,22 @@ def fit(equation: str, data, target: str = "u", known: dict | None = None,
                  {"t": "time_s", "u": "temp_C"}, so you can write u' = -k*(u - Ta) whatever
                  the CSV header says. With one variable column, primes (u') read it as t
                  without this; the table says so.
+    noise      : systems only: the noise level of each measured quantity, e.g.
+                 {"R": 0.5, "F": 0.2}; otherwise estimated from the data.
+
+    A list of two to four equations is a system (equationnet.system): one ODE in t per
+    measured quantity, every quantity measured at the same times (one row per time).
     """
+    if isinstance(equation, (list, tuple)):
+        if target != "u":
+            raise ValueError("target= is for one equation; in a system each equation's target is "
+                             "the quantity whose derivative it gives")
+        from .system import fit_system
+        return fit_system(equation, data, known=known, rules=rules, models=models, split=split,
+                          holdout=holdout, seed=seed, cv=cv, config=config, pick=pick,
+                          verbose=verbose, columns=columns, noise=noise, predict_at=predict_at)
+    if noise is not None:
+        raise ValueError("noise= is for systems of equations (a list of equations) in this version")
     if pick not in ("simplest", "lowest"):
         raise ValueError('pick must be "simplest" or "lowest"')
     if not isinstance(holdout, (int, float)) or not 0 < holdout < 1:

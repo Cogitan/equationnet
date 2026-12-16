@@ -11,7 +11,7 @@ from . import templates as T
 from .codegen import explicit_function, residual_function
 from .parse import Equation, EquationError
 
-VERSION = "1.3.1"
+VERSION = "1.4.0"
 
 
 class NotApplicable(Exception):

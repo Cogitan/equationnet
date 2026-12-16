@@ -1,0 +1,12 @@
+recheck (PLAN.md amendment A3): 36 fresh runs, 6 identity reruns
+
+R1 equation fit finishes: 36/36 (need >= 35/36): PASS
+R2 false alarms: 0/36 (need <= 2): PASS
+R3 search finds the best fit: 36/36 (need >= 35): PASS
+R4 identity with stored validation records: 6/6 runs match: PASS
+
+runs with a held-out point left out: 2 of 36: F/S5/9400/50/0.05, F/S5/9407/50/0.05
+   F/S5/9400/50/0.05: 1 held-out point before the first training time (t=0) was left out of every model's score: the equations could not be solved back to them.
+   F/S5/9407/50/0.05: 1 held-out point before the first training time (t=0) was left out of every model's score: the equations could not be solved back to them.
+
+equation fit held-out score (noise units), fresh runs: median 1.011

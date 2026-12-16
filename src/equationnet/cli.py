@@ -4,6 +4,7 @@
     equationnet start                (the same)
     equationnet fit "u_tt + c*u_t + k*u = 0" data.csv [--split forecast] [--out scripts/]
     equationnet fit "u' = -k*(u - Ta)" coffee.csv --columns t=time_s u=temp_C
+    equationnet fit "R' = a*R - b*R*F" "F' = c*R*F - d*F" counts.csv     (a system)
     equationnet script "u_t = D*u_xx" --model pinn > train_pinn.py
     equationnet models
 """
@@ -67,6 +68,7 @@ def _cv(text: str):
 
 _MANY = {"--known": lambda x: re.fullmatch(r"[A-Za-z]\w*=[^\s=*/^'()]*", x),
          "--columns": lambda x: re.fullmatch(r"[A-Za-z][A-Za-z0-9]*=[^=*/^']+", x),
+         "--noise": lambda x: re.fullmatch(r"[A-Za-z]\w*=[^\s=*/^'()]*", x),
          "--models": lambda x: x in MODELS or x == "all"}
 _ONE = {"--target", "--residuals", "--learned", "--split", "--holdout", "--seed", "--cv", "--predict-at",
         "--pick", "--out"}
@@ -110,8 +112,11 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("start", help="a guided session: questions instead of options (same as no arguments)")
 
     f = sub.add_parser("fit", help="train every model on your data and rank them")
-    f.add_argument("equation")
+    f.add_argument("equation", nargs="+",
+                   help="the equation, in quotes; two to four quoted equations make a system")
     f.add_argument("data", help="CSV with one column per variable and one for the target")
+    f.add_argument("--noise", nargs="*", metavar="NAME=VALUE",
+                   help="systems: the noise level of each measured quantity (default: estimated)")
     f.add_argument("--target", default="u", help="the measured column (default u)")
     f.add_argument("--columns", nargs="*", metavar="NAME=COLUMN",
                    help="your column names for the equation's, e.g. --columns t=time_s u=temp_C "
@@ -154,7 +159,8 @@ def main(argv: list[str] | None = None) -> int:
             print("problem: the equation comes first, then the data file, e.g. "
                   "equationnet fit \"u_t = -k*u\" data.csv", file=sys.stderr)
             return 2
-        if len(pos) > 2:
+        system = len(pos) > 2 and all("=" in x for x in pos[:-1])
+        if len(pos) > 2 and not system:
             print("problem: put the equation in quotes, so the terminal passes it as one piece: "
                   "equationnet fit \"u_t = -k*u\" data.csv", file=sys.stderr)
             return 2
@@ -184,7 +190,11 @@ def main(argv: list[str] | None = None) -> int:
         if a.residuals and a.models and "equation_fit" not in a.models:
             raise ValueError("--residuals writes the classical fit's leftover error; add "
                              "equation_fit to --models")
-        res = fit(a.equation, a.data, target=a.target, known=_known(a.known),
+        if len(a.equation) > 1:
+            return _fit_system(a, at)
+        if a.noise:
+            raise ValueError("--noise is for systems of equations (several quoted equations)")
+        res = fit(a.equation[0], a.data, target=a.target, known=_known(a.known),
                   models=a.models or "all", split=a.split, holdout=a.holdout, seed=a.seed,
                   cv=_cv(a.cv), predict_at=at, pick=a.pick, columns=_columns(a.columns))
         print()
@@ -255,6 +265,55 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("stopped", file=sys.stderr)
         return 130
+
+
+def _fit_system(a, at) -> int:
+    """equationnet fit with two to four equations: a system."""
+    if a.target != "u":
+        raise ValueError("--target is for one equation; in a system each equation's target is "
+                         "the quantity whose derivative it gives")
+    if a.learned:
+        raise ValueError("--learned is for unknown functions, which systems do not have in this version")
+    noise = None
+    if a.noise:
+        noise = {}
+        for it in a.noise:
+            k, eq, v = it.partition("=")
+            try:
+                noise[k.strip()] = float(v)
+            except ValueError:
+                raise ValueError(f"--noise takes NAME=NUMBER, e.g. R=0.5; got {it!r}") from None
+    res = fit(a.equation, a.data, known=_known(a.known), models=a.models or "all", split=a.split,
+              holdout=a.holdout, seed=a.seed, cv=_cv(a.cv), predict_at=at, pick=a.pick,
+              columns=_columns(a.columns), noise=noise)
+    print()
+    print(cli_words(res.summary()))
+    print()
+    print(cli_words(res.table()))
+    if a.residuals:
+        import numpy as np
+        try:
+            r = res.residuals()
+        except RuntimeError as exc:
+            print(f"\nproblem: --residuals: {exc}", file=sys.stderr)
+            return 2
+        cols, names = [r["t"]], ["t"]
+        for tg in res.system.targets:
+            for part in ("data", "fit", "leftover"):
+                cols.append(r[tg][part])
+                names.append(f"{tg}_{part}")
+        np.savetxt(a.residuals, np.column_stack(cols), delimiter=",", header=",".join(names), comments="")
+        print(f"\nleftover error of the classical fit written to {a.residuals} (columns: {', '.join(names)})")
+    if at is not None and not isinstance(at, list):
+        import numpy as np
+        pr = res.predict(res.predict_at)
+        out = Path(at).with_name(Path(at).stem + f"_{res.best.name}_pred.csv")
+        np.savetxt(out, np.column_stack([pr[k] for k in pr]), delimiter=",", header=",".join(pr), comments="")
+        print(f"\npredictions of {res.best.title} at {at} written to {out}")
+    if a.out:
+        paths = res.save_scripts(a.out)
+        print(f"\nscripts written: {', '.join(str(x) for x in paths)}")
+    return 0
 
 
 if __name__ == "__main__":

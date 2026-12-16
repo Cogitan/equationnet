@@ -1,0 +1,2 @@
+{"case": "W6", "seed": 9502, "n": 50, "pct": 0.05, "split": "random", "error": "MemoryError: Unable to allocate 3.81 MiB for an array with shape (9999, 50) and data type float64", "key": "A/W6/9502/50/0.05/random", "block": "A"}
+{"case": "S1", "seed": 9501, "n": 150, "pct": 0.01, "split": "forecast", "error": "MemoryError: Unable to allocate 3.81 MiB for an array with shape (3333, 150) and data type float64", "key": "B/S1/9501/150/0.01/forecast", "block": "B"}

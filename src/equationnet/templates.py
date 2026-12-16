@@ -1461,9 +1461,28 @@ SPLINE_DATA = '''
 from scipy.interpolate import RBFInterpolator, make_smoothing_spline
 
 
+LAMS = 10.0 ** np.arange(4, -14.01, -0.5)     # smoothest first, so ties go to the smoother
+
+
+def _choose_lam(z, y, folds=5):
+    # 5-fold cross-validation, folds interleaved in sorted order. SciPy's own choice
+    # searches (0, n) with a bounded scalar search and cannot reach the small values
+    # wavy data need on a 0-1 scale, so it oversmooths them.
+    fold = np.arange(len(z)) % folds
+    best = (np.inf, None)
+    for lam in LAMS:
+        err = 0.0
+        for k in range(folds):
+            tr = fold != k
+            err += float(np.sum((make_smoothing_spline(z[tr], y[tr], lam=lam)(z[~tr]) - y[~tr]) ** 2))
+        if err < best[0]:
+            best = (err, lam)
+    return best[1]
+
+
 def train(X, y, seed=0, folds=5):
     if X.shape[1] == 1:
-        # cubic smoothing spline, smoothness chosen by generalised cross-validation
+        # cubic smoothing spline, smoothness chosen by cross-validation on a log grid
         t, inv = np.unique(X[:, 0], return_inverse=True)
         if len(t) < 5:
             raise ValueError(f"the smoothing spline needs at least 5 distinct values of the "
@@ -1471,7 +1490,9 @@ def train(X, y, seed=0, folds=5):
         ym = np.bincount(inv, y) / np.bincount(inv)
         # on a 0-1 scale: the smoothness choice must not depend on the time unit
         lo, span = float(t[0]), float(t[-1] - t[0])
-        return {"kind": "1d", "spline": make_smoothing_spline((t - lo) / span, ym), "lo": lo, "span": span}
+        z = (t - lo) / span
+        lam = _choose_lam(z, ym) if len(t) >= 10 else None   # fewer: SciPy's own choice
+        return {"kind": "1d", "spline": make_smoothing_spline(z, ym, lam=lam), "lo": lo, "span": span}
     # thin-plate spline, smoothing chosen by cross-validation
     lo, hi = X.min(0), X.max(0)
     hi = np.where(hi > lo, hi, lo + 1.0)

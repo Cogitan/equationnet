@@ -1,0 +1,30 @@
+# equationnet 1.4.0, 2026-12-16: print(en.fit(["R' = a*R - b*R*F", "F' = c*R*F - d*F"], en.example_data("predator_prey")))
+# (progress lines first; times vary from run to run, and so does the neural network's error a little)
+  Equation fit (classical)           1.108  (28.8s)
+  Polynomial (data only)             5.772  (0.0s)
+  Smoothing spline (data only)       1.494  (0.2s)
+  Neural network (data only)         1.506  (2.8s)
+verdict:   no sign your system is wrong: the classical fit is within the noise of the lowest held-out error, and its leftover error looks like noise in R, F.
+           Not proof it is complete: a small missing term can hide in the noise.
+           Against no equations: they help; the best data-only model (Smoothing spline (data only)) is off by 1.3 times as much.
+constants: a=1.008+-0.0076, b=0.1002+-0.0007, c=0.07459+-0.00054, d=1.488+-0.012  [+- is one standard error, if the equations are exactly right]
+returned:  Equation fit (classical) (result.best): the lowest held-out error.
+
+equations: R' = a*R - b*R*F
+           F' = c*R*F - d*F
+           targets R(t), F(t); fit a, b, c, d
+split: random, 80 times to train, 20 held out
+noise levels: R 0.56, F 0.308 (estimated from differences between neighboring points, all rows, before the split)
+
+rank model                          held-out          R          F    time   fitted
+-----------------------------------------------------------------------------------
+1    Equation fit (classical)           1.11     0.6456      0.327   28.8s   a=1.008+-0.0076, b=0.1002+-0.0007, c=0.07459+-0.00054, d=1.488+-0.012
+2    Smoothing spline (data only)       1.49     0.6827     0.5314    0.2s   -
+3    Neural network (data only)         1.51     0.6952     0.5328    2.8s   -
+4    Polynomial (data only)             5.77       1.88      2.291    0.0s   -
+
+held-out: RMS error on data the models never saw, all quantities together, in noise units (1 = the noise); then each quantity's in its own units.
+leftover shape (R): residual ratio 0.875, p = 0.9 (alpha 0.005): looks like noise.
+leftover shape (F): residual ratio 0.98, p = 0.54 (alpha 0.005): looks like noise.
+which equation (each fitted alone, the others as measured): not run: the system checks found nothing to place.
++-: one standard error, if the equations are exactly right (each quantity weighted by its own leftover error).

@@ -5,7 +5,9 @@
 Type a differential equation and give it your data. equationnet trains six simple
 models: three that use the equation and three data-only baselines. It ranks them
 by their error on points they never saw, and gives you each model as a standalone
-script. You can add models of your own to the comparison.
+script. You can add models of your own to the comparison. New in 1.4.0: a system of
+two to four equations, one per measured quantity, such as predator and prey (see
+"Systems of equations").
 
 No code needed:
 
@@ -39,9 +41,9 @@ result.best.save("best_model.py")    # a standalone script: numpy + scipy/torch 
 ```
 verdict:   no sign your equation is wrong: the classical fit is within the noise of the lowest held-out error; the leftover-shape check did not run (40 points; it needs at least 50).
            Not proof it is complete: a small missing term can hide in the noise, and a constant you know from elsewhere is the best cross-check.
-           Against no equation: the data cannot tell whether it helps (tied with Smoothing spline (data only) on the held-out points).
+           Against no equation: the data cannot tell whether it helps (tied with Polynomial (data only) on the held-out points).
 constants: c=0.324+-0.015, k=4.029+-0.043  [+- is one standard error, if the equation is exactly right]
-returned:  Equation fit (classical) (result.best): tied with the lowest error and the one the equation constrains most.
+returned:  Equation fit (classical) (result.best): the lowest held-out error.
 
 equation: u_tt + c*u_t + k*u = 0
           target u(t); fit c, k
@@ -49,16 +51,16 @@ split: random, 32 points to train, 8 held out
 
 rank model                              held-out error    time   fitted
 -----------------------------------------------------------------------
-1  = Smoothing spline (data only)              0.05551    0.4s   -
-2  y PINN (neural network + equation)           0.0571    2.9s   yardstick, not an answer
-3  y Polynomial + equation                     0.05727    2.8s   yardstick, not an answer
-4  = Equation fit (classical)                  0.05754   12.4s   c=0.324+-0.015, k=4.029+-0.043
-5  = Polynomial (data only)                    0.05869    0.0s   -
-6    Neural network (data only)                 0.2913    1.7s   -
+1  y PINN (neural network + equation)           0.0571    2.7s   yardstick, not an answer
+2  y Polynomial + equation                     0.05727    2.5s   yardstick, not an answer
+3  = Equation fit (classical)                  0.05754   11.8s   c=0.324+-0.015, k=4.029+-0.043
+4  = Polynomial (data only)                    0.05869    0.0s   -
+5  = Smoothing spline (data only)              0.08111    0.4s   -
+6    Neural network (data only)                 0.2913    1.4s   -
 
 best: Equation fit (classical). Held-out error is the RMS error on data the models never saw.
 =     3 models are within the noise of the lowest error on these 8 held-out points, so the data cannot tell them apart.
-      The one the equation constrains most is returned; pick="lowest" would return Smoothing spline (data only).
+      The lowest is also the one the equation constrains most.
 y     PINN (neural network + equation) and Polynomial + equation: yardsticks, never returned. The equation is only a training penalty there, so the curve need not solve it; only the classical fit's curve is a solution of your equation. Shown to compare, and used in the incomplete check.
 leftover shape: not run: 40 points; it needs at least 50.
 +-: one standard error, if the equation is exactly right (a wrong or approximate equation can be off by more).
@@ -66,7 +68,8 @@ leftover shape: not run: 40 points; it needs at least 50.
 
 (The example, also `examples/spring.csv` in the repository: 40 noisy points of a damped spring, true c = 0.3, k = 4,
 noise standard deviation 0.05. The full output is recorded in `examples/spring_output.txt`
-(the held-out errors match the earlier record, `bench/stages/stage_d_results.json`);
+(the held-out errors match the earlier record, `bench/stages/stage_d_results.json`, except the
+smoothing spline's, which changed in 1.4.0: see "Limits in this version");
 `fit` also prints one progress line per model first. Times vary from run to run, and so does
 the neural network's error a little.)
 
@@ -207,6 +210,117 @@ term hides in the noise. Linear drag typed for quadratic drag was caught in only
 fits at 150 points; in the others the classical fit lost by less than 1.5x or was tied
 (TESTPLAN.md, "1.2.0").
 
+## Systems of equations
+
+New in 1.4.0. Give two to four equations, one per measured quantity, each with that
+quantity's highest derivative in time:
+
+```python
+data = en.example_data("predator_prey")    # simulated rabbits R and foxes F (columns t, R, F)
+result = en.fit(["R' = a*R - b*R*F", "F' = c*R*F - d*F"], data)
+print(result)
+result.constants                           # {"a": (1.008, 0.0076), "b": (0.1002, 0.0007), ...} (rounded)
+result.predict([16, 17])                   # {"t": ..., "R": ..., "F": ...}
+```
+
+or, in the terminal, with each equation in its own quotes:
+
+```
+equationnet fit "R' = a*R - b*R*F" "F' = c*R*F - d*F" examples/predator_prey.csv
+```
+
+```
+verdict:   no sign your system is wrong: the classical fit is within the noise of the lowest held-out error, and its leftover error looks like noise in R, F.
+           Not proof it is complete: a small missing term can hide in the noise.
+           Against no equations: they help; the best data-only model (Smoothing spline (data only)) is off by 1.3 times as much.
+constants: a=1.008+-0.0076, b=0.1002+-0.0007, c=0.07459+-0.00054, d=1.488+-0.012  [+- is one standard error, if the equations are exactly right]
+returned:  Equation fit (classical) (result.best): the lowest held-out error.
+
+equations: R' = a*R - b*R*F
+           F' = c*R*F - d*F
+           targets R(t), F(t); fit a, b, c, d
+split: random, 80 times to train, 20 held out
+noise levels: R 0.56, F 0.308 (estimated from differences between neighboring points, all rows, before the split)
+
+rank model                          held-out          R          F    time   fitted
+-----------------------------------------------------------------------------------
+1    Equation fit (classical)           1.11     0.6456      0.327   28.8s   a=1.008+-0.0076, b=0.1002+-0.0007, c=0.07459+-0.00054, d=1.488+-0.012
+2    Smoothing spline (data only)       1.49     0.6827     0.5314    0.2s   -
+3    Neural network (data only)         1.51     0.6952     0.5328    2.8s   -
+4    Polynomial (data only)             5.77       1.88      2.291    0.0s   -
+
+held-out: RMS error on data the models never saw, all quantities together, in noise units (1 = the noise); then each quantity's in its own units.
+leftover shape (R): residual ratio 0.875, p = 0.9 (alpha 0.005): looks like noise.
+leftover shape (F): residual ratio 0.98, p = 0.54 (alpha 0.005): looks like noise.
+which equation (each fitted alone, the others as measured): not run: the system checks found nothing to place.
++-: one standard error, if the equations are exactly right (each quantity weighted by its own leftover error).
+```
+
+(The example: Lotka-Volterra with a = 1, b = 0.1, c = 0.075, d = 1.5, 100 points on t from 0
+to 15, noise standard deviation 0.5 on R and 0.3 on F; `examples/make_predator_prey.py`.
+The block is what `print(result)` shows, recorded in `examples/predator_prey_output.txt`.
+`fit` prints one progress line per model first. The command line shows the same without
+"(result.best)".)
+
+How it differs from one equation:
+- **One fit for all the equations.** The classical fit solves them together and fits every
+  constant and every start value at once by least squares. Each quantity's leftover error
+  is divided by its noise level, so a quantity counted in thousands does not drown one
+  counted in units. The fit is then redone once with each quantity weighted by its own
+  leftover error from the first fit, and the constants and `+-` come from that refit.
+- **Noise levels.** Give them if you know them (`noise={"R": 0.5, "F": 0.3}`, or
+  `--noise R=0.5 F=0.3`). Otherwise they are estimated from differences between
+  neighboring points, which needs at least 50 rows at evenly spaced times. With fewer rows
+  or uneven times each quantity is scaled by its spread instead, and a note says the
+  weighting is rough.
+- **Models.** The classical fit and the three data-only baselines (polynomial, smoothing
+  spline, neural network), each baseline fitted to each quantity on its own. The PINN and
+  the physics polynomial do not apply to systems in this version. The table gives the
+  held-out error of all quantities together in noise units (1 = the noise), then each
+  quantity's in its own units. Ties work as for one equation.
+- **Checks.** The 1.5x line works as for one equation, on the error in noise units. The
+  leftover-shape check runs on each quantity, with the 1% line split over the quantities.
+  When either warns, "which equation" runs (at 50 points or more): each equation is fitted
+  alone with the other quantities taken as measured (smoothing splines through their
+  data), and the ones that still fit badly are named. It never runs on its own, because
+  fitted alone a right equation can inherit the splines' errors.
+- **Points before the first training time.** If a held-out point comes before the first
+  time the fit trains on and the equations cannot be solved back to it (some equations
+  blow up backwards in time), that point is left out of every model's score and a note
+  gives how many and when. The classical fit's predictions there are NaN. A single
+  equation instead moves its start earlier (see "Limits in this version").
+
+How well it works (`research/systems/`: PLAN.md has the bars, frozen before the validation
+run; RESULTS.md the results). Six right systems: predator-prey, an SIR epidemic, two
+coupled oscillators, a two-step decay chain, the FitzHugh-Nagumo neuron, and a
+three-equation linear system kept out of all development. Six wrong ones: five fit data
+from a richer truth (prey crowding, an unmeasured exposed stage, a hardening spring,
+saturating decay, an extra nonlinear term) with the right system's equations, and one fits
+the neuron's own data with a simplified first equation. 150 points with 1% noise and 50
+points with 5%, on seeds never used before. The validation and the first recheck ran with
+the smoothing spline as it was before 1.4.0; the second recheck ran on the 1.4.0 code.
+- The classical fit finished and found the best fit (checked against the same fit started
+  at the true constants) in 35 of 36 runs. The miss was a fit blanked by a failed backward
+  solve. It was fixed afterwards and rechecked on 36 new runs: 36 of 36.
+- Error bars, from 20 seeds per system at 150 points and 1% (classical fit only): the
+  truth fell outside 1.96 standard errors no more often than the bar allowed (the 99th
+  percentile of chance at 5%) for every system. For example, 5 of 140 for the
+  three-equation system against a bar of 14.
+- Wrong systems at 150 points and 1%: a warning in 18 of 18 runs, and "which equation"
+  named the listed equation and no other in 17 of 18. At 50 points and 5%: 13 of 18 warned.
+  On the 1.4.0 code (second recheck, new seeds): 18 of 18 and 12 of 18.
+- Forecasts (the last 20% held out, 150 points and 1%), right systems: the classical fit
+  was within 1.5 noise units in 18 of 18 runs and beat the best data-only model in 18 of
+  18, in the validation and again on the 1.4.0 code. **Beating the data-only models on a
+  forecast does not make a system right:** the wrong systems beat them in 7 of 18
+  forecasts too (9 of 18 on the 1.4.0 code), because the polynomial, spline and network
+  extrapolate badly. None of the wrong systems came within 1.5 noise units.
+- False alarms on right systems: 0 of 36 in the validation, 0 of 36 in the first recheck,
+  3 of 36 in the second (the 1.4.0 spline recheck, `research/spline-fix/`): 3 of 108 in all.
+  See "Limits in this version" for those three.
+- Median time of a default fit at 150 points: 5 to 37 s for the right systems. On the wrong
+  systems "which equation" also runs; the slowest three had medians of 56 to 152 s.
+
 ## Why it exists
 
 A physics-informed neural network (PINN) writes a known equation into a network's
@@ -229,7 +343,7 @@ equation-based networks, and lets held-out data rank them.
 | `poly_physics` | Polynomial + equation | Chebyshev polynomial trained on data + equation | yes |
 | `pinn` | PINN (neural network + equation) | small neural network trained on data + equation | yes |
 | `poly` | Polynomial (data only) | polynomial, degree chosen by cross-validation | no |
-| `spline` | Smoothing spline (data only) | smoothing spline, smoothness chosen automatically | no |
+| `spline` | Smoothing spline (data only) | smoothing spline, smoothness chosen by cross-validation (one variable) | no |
 | `nn` | Neural network (data only) | neural network on the data only | no |
 
 When a model cannot handle an equation, the table says why in words.
@@ -442,10 +556,47 @@ its numbers can differ slightly from the table's.
 ## Limits in this version
 
 - It needs data. Pure forward solves with no measurements are not scored yet.
-- One equation for one measured quantity. Systems of equations (predator-prey, SIR) and
-  measured driving inputs (a room temperature that varies) are not supported yet. A data
-  column that the equation uses but never differentiates is read as a second variable,
-  and the table says so.
+- One equation for one measured quantity, or a system of two to four (see "Systems of
+  equations" and the limits below). Measured driving inputs (a room temperature that
+  varies) are not supported yet. In a single equation, a data column that the equation
+  uses but never differentiates is read as a second variable, and the table says so.
+- Systems: ordinary differential equations in time only, one per measured quantity, each
+  giving that quantity's highest derivative. Every quantity in the equations must be
+  measured (an unmeasured stage, such as the exposed group of an SEIR epidemic, cannot be
+  fitted), and every row needs every quantity at one time. No unknown functions, no models
+  of your own, no PINN or physics polynomial, and no guided session: Python and the `fit`
+  command only. Tested on simulated data with independent Gaussian noise only.
+- Systems: the search can end in a nearby valley and say nothing. In 1 of 20 coverage fits
+  of the FitzHugh-Nagumo system, two constants came out 10 and 13 standard errors from the
+  truth and the leftover-shape check saw nothing (`research/systems/RESULTS.md`). In the
+  1.4.0 recheck a predator-prey search missed at 50 points and 5% noise (two constants 17
+  and 10 standard errors off); that time the checks warned, which on a right system counts as a
+  false alarm. A suggestion, not a tested safeguard: compare the classical fit's held-out
+  error with the data-only models' before trusting its constants. In that predator-prey
+  run it was 6.9 noise units against the spline's 1.9.
+- Systems: the leftover-shape check warned on two runs of the right three-equation linear
+  system at 150 points (p 0.0006 and 0.0019 against a line of 0.0033), on fits whose
+  constants were all within 2.6 standard errors of the truth. That system has now warned in 2 of 9 such
+  runs, more than the check's own rate of about 1 in 100. Not explained yet.
+- Systems: naming the equation ("which equation") is unreliable on the forecast split. On
+  wrong systems it named the listed equation and no other in 4 of 18 forecast runs (17 of
+  18 on the random split): judged on times outside its training window, nearly every
+  equation fitted alone looks bad.
+- Systems and single equations differ before the first training time: a single ODE moves
+  its start earlier (below), while a system gives NaN there when its equations cannot be
+  solved back, and leaves those held-out points out of every model's score.
+- The smoothing spline (data only, one variable) picks its smoothness by 5-fold
+  cross-validation since 1.4.0 (with fewer than 10 distinct values, SciPy's own choice as
+  before). Up to 1.3.1 it was always SciPy's own search (SciPy 1.17 and 1.18), which on
+  wavy data could not reach small enough values and came out far too smooth. The
+  predator-prey example's rabbits scored 11 against a noise of 0.5; now 0.68.
+- The new choice can come out too rough on a few dozen points. On the spring example (32
+  training points) it nearly interpolates: 0.081 against a noise of 0.05 (1.3.1: 0.056).
+  On the coffee example it scores 0.29 (1.3.1: 0.25). On forecasts it does worse than the
+  old over-smooth spline, which extrapolated more gently: a median 1.52 times the old
+  error on the fresh recheck datasets. Results recorded before 1.4.0 (stage A, the NIST
+  data, the 1.2.0 and 1.3.0 validations, the systems validation) used the old spline.
+  Recheck: `research/spline-fix/`.
 - Standard errors (`+-` in the table) come from the classical fit only, or from a
   model of your own that reports them. The classical fit's assume the equation is
   exactly right, and an approximate equation can be off by more.
@@ -534,7 +685,8 @@ its numbers can differ slightly from the table's.
 
 ## How well it works
 
-From `TESTPLAN.md`, stage A run 6, on the 1.1 code. The test used 14 problems
+From `TESTPLAN.md`, stage A run 6, on the 1.1 code (with the smoothing spline as it was
+before 1.4.0; see "Limits in this version"). The test used 14 problems
 written before any run, scored against the exact solution on a dense grid:
 - stiff, nonlinear, forced and unevenly spaced problems, four of them PDEs;
 - 10 to 500 points, noise 0.1% to 20% of the signal's standard deviation;
@@ -606,7 +758,7 @@ expected outcome of each was written down before running (TESTPLAN.md, stage G).
 - These sets have 6 to 35 points, so 1 to 7 are held out. A data-only model was
   picked in 6 of the 10 runs, so on data this small the ranking is a rough guide.
 - Rerun on the 1.1 code, every run gave the same picks, ties, notes and held-out
-  errors.
+  errors. Not rerun since the 1.4.0 spline change.
 
 `bench/realG/` also holds one PDE test on real data: a week of hourly soil
 temperature at 5, 10, 20, 50 and 100 cm from NOAA's US Climate Reference Network
@@ -648,6 +800,27 @@ can see.
 
 ## Status
 
+1.4.0: systems of equations, and a fix to the smoothing spline.
+- Systems of two to four ODEs, one per measured quantity: `en.fit([...], data)` or several
+  quoted equations on the command line, `noise=` (`--noise`) for known noise levels, the
+  checks and validation described in "Systems of equations", and an example,
+  `en.example_data("predator_prey")`. Single-equation results do not change, except
+  through the spline.
+- The data-only smoothing spline picks its smoothness by cross-validation over a range of
+  values. Up to 1.3.1 it came out far too smooth on wavy data. Its scores change, and with
+  them can the ties, the returned model and the "equation may be incomplete" line.
+- Its recheck (`research/spline-fix/`, bars written before the fix was coded) passed every
+  bar but two. One is minor: a line of the spring example's output (`returned:`, below)
+  changed beyond what the examples bar allowed. Right single equations warned in 0 of 72 fresh fits, wrong ones in 30 of
+  30 at 150 points, and the classical fit was lowest or tied on every right equation, as
+  with the old spline. On wrong single equations the classical fit was beaten by more
+  than the noise in 27 of 60 fits, against 36 of 60 in the 1.2.0 record. **The failed bar:**
+  false alarms on right systems, 3 of 36 against at most 2. Rerun with the old spline, the
+  same three alarms fire, so they are limits of the systems path (see "Limits in this
+  version"). The maintainer shipped the fix over both failed bars.
+- On the spring example the classical fit is still tied with the polynomial and the
+  spline, but it is now the lowest of them, where before the spline was. The spline is
+  worse on a few dozen points and on forecasts: see "Limits in this version".
 1.3.1: easier to use with your own data. No score, fit, warning or check changed.
 - Columns the equation does not use, including text columns, are left out with a note
   instead of stopping the fit. If leaving one out would repeat a point, it still stops.

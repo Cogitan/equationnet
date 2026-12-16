@@ -142,6 +142,30 @@ def test_small_data_is_cross_validated_and_retrained_on_everything():
     assert r3.folds == 1 and r3.n_train == 32
 
 
+def wavy(n=100, noise=0.05, seed=3):
+    t = np.linspace(0, 15, n)
+    return t, np.sin(2.5 * t) * np.exp(0.05 * t) + noise * np.random.default_rng(seed).standard_normal(n)
+
+
+def test_the_smoothing_spline_follows_wavy_data():
+    # SciPy's own smoothness choice cannot reach the small values this needs on a 0-1
+    # time scale, so the 1.0-1.3.1 spline came out nearly flat here (research/spline-fix)
+    t, u = wavy()
+    r = en.fit("u_t = k*u", {"t": t, "u": u}, models=["spline"], verbose=False)
+    assert r["spline"].holdout_rmse < 2 * 0.05
+
+
+def test_the_smoothing_spline_does_not_depend_on_the_time_unit():
+    t, u = wavy()
+    a = en.fit("u_t = k*u", {"t": t, "u": u}, models=["spline"], verbose=False)
+    pa = np.asarray(a["spline"].predict(t), float)
+    for s in (1e-6, 1e6):
+        b = en.fit("u_t = k*u", {"t": t * s, "u": u}, models=["spline"], verbose=False)
+        assert b["spline"].holdout_rmse == pytest.approx(a["spline"].holdout_rmse, rel=1e-6)
+        pb = np.asarray(b["spline"].predict(t * s), float)
+        assert np.max(np.abs(pb - pa)) <= 1e-6 * np.max(np.abs(pa))
+
+
 def test_forecast_folds_always_train_on_the_past():
     from equationnet.fit import _folds
     t = np.linspace(0, 1, 40)
@@ -238,7 +262,11 @@ def test_underfitting_data_only_models_do_not_tie_with_a_much_better_built_in():
     model were marked tied in 1.0.0, with a false "models disagree" line."""
     t = np.linspace(0, 5, 120)
     u = 1 + 2 * t + 0.5 * np.sin(25 * t) + np.random.default_rng(1).normal(0, 0.01, 120)
-    r = en.fit("u_t = 2 + 12.5*b*cos(25*t)", {"t": t, "u": u}, seed=1, verbose=False)
+    # without the spline: since its smoothness is chosen by cross-validation (research/
+    # spline-fix) it follows this wiggle by nearly interpolating, and its training error of
+    # about 0 would keep the noise floor, and so the cap tested here, out of play
+    r = en.fit("u_t = 2 + 12.5*b*cos(25*t)", {"t": t, "u": u}, seed=1, verbose=False,
+               models=["equation_fit", "pinn", "poly_physics", "poly", "nn"])
     assert r.ranked[0].name == "equation_fit"
     assert min(c.train_rmse for c in r.candidates.values() if c.ok and not c.uses_equation) > 0.3
     assert [c.name for c in r.tied] == ["equation_fit"]

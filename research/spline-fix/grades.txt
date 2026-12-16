@@ -1,0 +1,18 @@
+P1 spline alone, random split: 204 (dataset, quantity) pairs; new > 1.2x old in 8 (bar <= 10.2); median new/old 0.995 (bar <= 1.0): PASS
+   reported: new more than 2x better in 44; worst new/old 1.660
+   single: 36 pairs, median 1.002, >1.2x 3, <0.5x 0
+   systems: 168 pairs, median 0.993, >1.2x 5, <0.5x 44
+   reported, forecast split: 120 pairs, median new/old 1.521, new > 1.2x old in 71, new < old/1.2 in 9
+P3 single equations: right warn 0 of 72 (bar <= 2 of 72); wrong at 150 warn 30 of 30 (bar >= 12 of 30): PASS
+   reported: wrong at 50 warn 24 of 30
+P4 single equations, the classical fit (reported): returned / tied, not returned / beaten, not tied
+   new spline, seeds 3101-3103, correct: 72 fits; classical lowest 40, tied 32, beaten 0; spline lowest 1
+   new spline, seeds 3101-3103, incomplete: 60 fits; classical lowest 3, tied 30, beaten 27; spline lowest 11
+   old spline, 1.2.0 fresh 3001-3003, correct: 72 fits; classical lowest 41, tied 31, beaten 0; spline lowest 2
+   old spline, 1.2.0 fresh 3001-3003, incomplete: 60 fits; classical lowest 4, tied 20, beaten 36; spline lowest 8
+P5 systems, no false alarms: any check warns in 3 of 36 right runs (bar <= 2 of 36): FAIL
+P6 systems, catches: 18 of 18 wrong runs at 150/1% warn at system level (bar >= 16 of 18): PASS
+   reported: 50/5% 12 of 18
+P7 systems, the equations help (forecast): classical <= 1.5 noise units in 18 of 18; below the best data-only model in 18 of 18 (bars >= 15 of 18 each): PASS
+   control W1-W6: <= 1.5 in 0 of 18; below best data-only in 9 of 18
+   reported: spline returned in 10 of 108 system runs

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "equationnet"
-version = "1.3.1"
-description = "Type an equation: six simple models (three that use it, three data-only baselines), plus any of your own, are trained on your data and ranked on held-out points."
+version = "1.4.0"
+description = "Type an equation, or a system of them: simple models that use it and data-only baselines (plus any of your own, for one equation) are trained on your data and ranked on held-out points."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.24", "scipy>=1.10", "sympy>=1.12", "torch>=2.0", "questionary>=2.0"]

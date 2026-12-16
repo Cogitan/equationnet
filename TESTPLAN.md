@@ -1952,3 +1952,80 @@ what it says. Unit tests only, no bar.
   failed with MemoryError while the machine ran short of memory, and that file rerun alone
   passed (183 passed, 1 skipped). Full suite against the built 1.3.1 wheel in a clean
   Python 3.12 venv (torch 2.15.0+cpu, pandas installed): 348 passed.
+
+## 1.4.0 (2026-12-16): systems of equations, and the smoothing spline
+
+**Systems of equations.** The plan, the bars and the kill rules were frozen in
+research/systems/PLAN.md before the validation run (amendments A1 and A2 were made on
+development seeds, before any validation seed; A3 after it, with its own recheck). Results:
+research/systems/RESULTS.md. Every frozen bar passed:
+- the fit finished and found the best fit in 35 of 36 validation runs;
+- error bars within the binomial bar for every system and for unequal noise;
+- 0 of 36 false alarms, and 18 of 18 wrong systems at 150 points and 1% caught;
+- the listed equation named alone in 17 of 18;
+- forecasts within 1.5 noise units and below the best data-only model in 18 of 18.
+
+Reported against the README: wrong systems also beat the data-only models in 7 of 18
+forecasts, naming on the forecast split worked in 4 of 18, and one search in 120 coverage
+fits missed silently (S5, seed 9315). These runs used the smoothing spline as it was
+before 1.4.0.
+
+**Amendment A3** (after the validation run): one failed backward solve no longer blanks
+every prediction, and held-out points before the first training time that the equations
+cannot reach are left out of every model's score, with a note. Recheck on 36 runs from
+seeds 9400-9408, lines set before the run: finished 36 of 36, false alarms 0 of 36, best fit
+36 of 36, six stored runs reproduced to 1e-9 (research/systems/recheck/).
+
+**The smoothing spline** (found while recording the predator-prey example): since
+2026-11-16, before 1.0.0, the data-only spline in one variable rescaled time to 0-1 and let SciPy choose
+the smoothness, and SciPy's bounded search cannot reach the small values wavy data need on
+that scale. It now chooses by 5-fold cross-validation over lam = 10^4 to 10^-14 in half
+decades (SciPy's own choice under 10 distinct times). Bars P1-P8 were written in
+research/spline-fix/PLAN.md before the fix was coded or run (its hash and time in
+PLAN.sha256; not committed before the run). Fresh seeds 3101-3103 (132 single-equation
+fits) and 9500-9502 (108 system runs); results in research/spline-fix/RESULTS.md:
+- P1 the spline alone, random split: 8 of 204 pairs more than 1.2x worse than the old
+  spline (bar at most 10.2), median new/old 0.995 (bar at most 1.0): pass. Forecast split,
+  reported: median 1.52x worse.
+- P2 unit-free (tests/test_fit.py, predictions and held-out error at times scaled by 1e-6
+  and 1e6): pass. P3 right single equations warn 0 of 72, wrong
+  ones 30 of 30 at 150 points: pass. P6 wrong systems caught 18 of 18: pass. P7 forecasts
+  18 of 18 on both counts: pass.
+- P5 false alarms on right systems: 3 of 36 against a bar of 2: **fail**. Rerun with the
+  old spline, all three gave the same verdict on every check (old_spline_alarms.jsonl): a
+  search miss (S1, seed 9502, 50 points, 5%) and two leftover-shape alarms on S6 at 150
+  points. They are limits of the systems path, now in the README. The maintainer's decision
+  (2026-12-16): ship the fix, over P5 and P8.
+- P8 test suite and examples: the suite passes (below); the examples change in the lines
+  P8 allows plus one more, the spring example's `returned:` line, which follows from the
+  spline's row moving. Not met as written; shipped with P5 by the same decision.
+- Found beyond the bars: with a few dozen points the cross-validated choice can come out
+  too rough (spring example 0.081 against 1.3.1's 0.056; coffee 0.29 against 0.25). In the
+  README limits.
+- Two systems runs first ended in a MemoryError (the machine ran short of memory) and were
+  rerun; their first records are kept in systems_memerr_removed.jsonl.
+
+**Other changes.** The systems noise estimate counts times as evenly spaced to 0.1% of the
+median step (it was 1e-6), because times written to 6 significant figures in a CSV were
+read as uneven and the noise levels fell back to each quantity's spread; test added.
+`en.example_data("predator_prey")` and examples/make_predator_prey.py.
+tests/test_fit.py test_underfitting_data_only_models_do_not_tie_with_a_much_better_built_in
+now fits without the spline: the new spline follows that test's wiggle, so its premise
+(every data-only model underfits) no longer held.
+
+**Recorded examples**, rerun on 1.4.0 in the same environment as the 1.3.1 records
+(torch 2.15.0+cpu, SciPy 1.18.1). examples/coffee_output.txt: only the spline's error
+changes (0.2505 to 0.2901), apart from times. examples/spring_output.txt: the spline goes
+from 0.05551 (lowest) to 0.08111. The classical fit, still tied with it and the
+polynomial, becomes the lowest of the tied models, so the "returned" and "tied with" lines
+change. New: examples/predator_prey_output.txt. The spline recheck's runs used another
+environment (torch 2.6.0, SciPy 1.17.1), where the network's error on the spring example
+is 0.2491 instead of 0.2913; the old spline misbehaves the same way in both SciPy
+versions.
+
+**Suite and build.** Full suite on the final working tree, run alone (system Python, torch
+2.6.0, SciPy 1.17.1): 375 passed. Wheel and sdist built with `uv build` from the working
+tree: `twine check --strict` passed. The wheel installed in a clean Python 3.12 venv:
+`--version` gives 1.4.0, and the predator-prey fit (classical fit and spline) reproduces
+the README's constants and the spline's 1.494. The release build from release/public is
+still to do.
